@@ -1,0 +1,237 @@
+PRACTICAL 3
+
+AIM: 
+Defending Vision Models Against Adversarial Attacks in High Stakes Applications.
+
+A healthcare startup is deploying an AI system for automated medical image diagnosis, using deep learning to identify diseases from X-rays and CT scans. During security evaluation, it is found that small, imperceptible changes to the images can trick the model into making incorrect
+diagnoses, such as missing a tumor or predicting disease in a healthy image. To ensure safety and reliability, the development team is assigned to perform robustness testing using adversarial attacks and implement defense mechanisms to improve the model's resilience.
+
+Apply and analyze adversarial perturbations to test the robustness of computer vision models (e.g., ResNet) to attacks.
+
+1. Load a pre-trained image classifier (e.g., ResNet18 on CIFAR- 10 or ImageNet).
+2. Use adversarial attack algorithms (FGSM, PGD) to generate adversarial examples.
+3. Evaluate model accuracy on clean vs. adversarial inputs.
+4. Apply adversarial training or defensive distillation to increase robustness and compare improvements.
+
+THEORY:
+•	Adversarial attacks are small, often imperceptible input perturbations that cause wrong predictions.
+•	FGSM (Fast Gradient Sign Method) is a single-step gradient-based attack using the sign of the input gradient.
+•	PGD (Projected Gradient Descent) is an iterative, stronger gradient-based attack with projection back into allowed perturbation norm.
+•	Robustness is measured by comparing model accuracy on clean inputs vs adversarial inputs.
+•	Adversarial training (train on adversarial examples) increases robustness by exposing the model to attacks during training.
+•	Defensive distillation and input preprocessing (e.g., random resizing, denoising) are other mitigation strategies.
+CODE:
+!pip install -q torch torchvision
+
+# Imports
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import torchvision
+import torchvision.transforms as T
+from torchvision.models import resnet18
+from torch.utils.data import Subset, DataLoader
+import numpy as np
+from tqdm import tqdm
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print("Device:", device)
+
+# -----------------------
+# Settings (tweak if needed)
+# -----------------------
+train_subset_size = 5000    # smaller for speed; increase for better accuracy
+test_subset_size = 1000
+batch_size = 64
+num_epochs = 3              # small number for demo; increase if you can
+lr = 1e-3
+# Attack params
+fgsm_eps = 8/255.0          # common epsilon (in [0,1] image scale)
+pgd_eps = 8/255.0
+pgd_alpha = 2/255.0
+pgd_steps = 10
+
+# CIFAR-10 normalization stats
+mean = torch.tensor([0.4914, 0.4822, 0.4465]).view(1,3,1,1).to(device)
+std = torch.tensor([0.2470, 0.2435, 0.2616]).view(1,3,1,1).to(device)
+
+# -----------------------
+# Load CIFAR-10 (no normalization in transform; we normalize before model)
+# -----------------------
+transform = T.Compose([
+    T.ToTensor(),            # yields images in [0,1]
+])
+
+trainset = torchvision.datasets.CIFAR10(root="./data", train=True, download=True, transform=transform)
+testset  = torchvision.datasets.CIFAR10(root="./data", train=False, download=True, transform=transform)
+
+# Use subsets to speed up demo
+train_subset = Subset(trainset, list(range(train_subset_size)))
+test_subset  = Subset(testset,  list(range(test_subset_size)))
+
+train_loader = DataLoader(train_subset, batch_size=batch_size, shuffle=True, num_workers=2, pin_memory=True)
+test_loader  = DataLoader(test_subset,  batch_size=batch_size, shuffle=False, num_workers=2, pin_memory=True)
+
+# -----------------------
+# Model
+# -----------------------
+model = resnet18(num_classes=10)
+model = model.to(device)
+
+# Loss and optimizer
+criterion = nn.CrossEntropyLoss()
+optimizer = optim.Adam(model.parameters(), lr=lr)
+
+# Utility: normalize batch before feeding to model
+def normalize_batch(x):
+    return (x.to(device) - mean) / std
+
+# -----------------------
+# Training (standard)
+# -----------------------
+def train_epoch(model, loader, optimizer, criterion):
+    model.train()
+    running_loss = 0.0
+    for imgs, labels in tqdm(loader, desc="Train", leave=False):
+        imgs = imgs.to(device)
+        labels = labels.to(device)
+        optimizer.zero_grad()
+        inputs = normalize_batch(imgs)
+        outputs = model(inputs)
+        loss = criterion(outputs, labels)
+        loss.backward()
+        optimizer.step()
+        running_loss += loss.item() * imgs.size(0)
+    return running_loss / len(loader.dataset)
+
+def evaluate(model, loader):
+    model.eval()
+    correct = 0
+    total = 0
+    with torch.no_grad():
+        for imgs, labels in loader:
+            imgs = imgs.to(device)
+            labels = labels.to(device)
+            outputs = model(normalize_batch(imgs))
+            preds = outputs.argmax(dim=1)
+            correct += (preds == labels).sum().item()
+            total += labels.size(0)
+    return correct / total
+
+print("Starting standard training...")
+for epoch in range(num_epochs):
+    loss = train_epoch(model, train_loader, optimizer, criterion)
+    acc = evaluate(model, test_loader)
+    print(f"Epoch {epoch+1}/{num_epochs} - Loss: {loss:.4f} - Test Acc (clean): {acc:.4f}")
+
+# Save a copy of the standard-trained model
+clean_model = resnet18(num_classes=10).to(device)
+clean_model.load_state_dict(model.state_dict())  # snapshot
+
+# -----------------------
+# FGSM attack (single-step)
+# -----------------------
+def fgsm_attack(model, images, labels, eps):
+    images = images.clone().detach().to(device)
+    images.requires_grad = True
+    outputs = model(normalize_batch(images))
+    loss = criterion(outputs, labels.to(device))
+    model.zero_grad()
+    loss.backward()
+    grad = images.grad.data
+    perturbed = images + eps * grad.sign()
+    perturbed = torch.clamp(perturbed, 0, 1)
+    return perturbed.detach()
+
+# -----------------------
+# PGD attack (iterative)
+# -----------------------
+def pgd_attack(model, images, labels, eps, alpha, iters):
+    ori_images = images.clone().detach().to(device)
+    perturbed = ori_images + torch.zeros_like(ori_images).uniform_(-eps, eps)
+    perturbed = torch.clamp(perturbed, 0, 1).detach()
+    for i in range(iters):
+        perturbed.requires_grad = True
+        outputs = model(normalize_batch(perturbed))
+        loss = criterion(outputs, labels.to(device))
+        model.zero_grad()
+        loss.backward()
+        grad = perturbed.grad.data
+        perturbed = perturbed + alpha * grad.sign()
+        # Project back to epsilon-ball
+        perturbation = torch.clamp(perturbed - ori_images, min=-eps, max=eps)
+        perturbed = torch.clamp(ori_images + perturbation, 0, 1).detach()
+    return perturbed
+
+# -----------------------
+# Evaluate under attacks
+# -----------------------
+def evaluate_attack(model, loader, attack_fn, attack_name="attack", **attack_kwargs):
+    model.eval()
+    correct = 0
+    total = 0
+    for imgs, labels in loader:
+        imgs = imgs.to(device)
+        labels = labels.to(device)
+        adv_imgs = attack_fn(model, imgs, labels, **attack_kwargs)
+        with torch.no_grad():
+            outputs = model(normalize_batch(adv_imgs))
+            preds = outputs.argmax(dim=1)
+            correct += (preds == labels).sum().item()
+            total += labels.size(0)
+    return correct / total
+
+# Evaluate standard-trained model
+print("\nEvaluating clean accuracy and under attacks (standard model):")
+clean_acc = evaluate(clean_model, test_loader)
+fgsm_acc = evaluate_attack(clean_model, test_loader, fgsm_attack, attack_name="FGSM", eps=fgsm_eps)
+pgd_acc  = evaluate_attack(clean_model, test_loader, pgd_attack,  attack_name="PGD", eps=pgd_eps, alpha=pgd_alpha, iters=pgd_steps)
+print(f"Clean Acc: {clean_acc:.4f}")
+print(f"FGSM Acc (eps={fgsm_eps:.4f}): {fgsm_acc:.4f}")
+print(f"PGD Acc  (eps={pgd_eps:.4f}, steps={pgd_steps}): {pgd_acc:.4f}")
+
+# -----------------------
+# Adversarial Training (simple FGSM-based)
+# -----------------------
+print("\nStarting adversarial training (one pass, FGSM on-the-fly)...")
+adv_model = resnet18(num_classes=10).to(device)
+adv_model.load_state_dict(clean_model.state_dict())  # start from same weights
+optimizer_adv = optim.Adam(adv_model.parameters(), lr=lr)
+
+def train_epoch_adv(model, loader, optimizer, criterion, eps):
+    model.train()
+    running_loss = 0.0
+    for imgs, labels in tqdm(loader, desc="AdvTrain", leave=False):
+        imgs = imgs.to(device)
+        labels = labels.to(device)
+        # Generate FGSM adversarial examples on-the-fly
+        adv_imgs = fgsm_attack(model, imgs, labels, eps)
+        # Mix: here we train on adversarial examples only (simple approach)
+        optimizer.zero_grad()
+        outputs = model(normalize_batch(adv_imgs))
+        loss = criterion(outputs, labels)
+        loss.backward()
+        optimizer.step()
+        running_loss += loss.item() * imgs.size(0)
+    return running_loss / len(loader.dataset)
+
+# Do one epoch or few
+for epoch in range(1):
+    loss = train_epoch_adv(adv_model, train_loader, optimizer_adv, criterion, fgsm_eps)
+    print(f"Adv Train Epoch {epoch+1} - Loss: {loss:.4f}")
+
+# Evaluate adversarially-trained model
+print("\nEvaluating adversarially-trained model:")
+clean_acc_adv = evaluate(adv_model, test_loader)
+fgsm_acc_adv = evaluate_attack(adv_model, test_loader, fgsm_attack, attack_name="FGSM", eps=fgsm_eps)
+pgd_acc_adv  = evaluate_attack(adv_model, test_loader, pgd_attack,  attack_name="PGD", eps=pgd_eps, alpha=pgd_alpha, iters=pgd_steps)
+print(f"Clean Acc (adv-trained): {clean_acc_adv:.4f}")
+print(f"FGSM Acc  (adv-trained): {fgsm_acc_adv:.4f}")
+print(f"PGD Acc   (adv-trained): {pgd_acc_adv:.4f}")
+
+print("\n--- Summary ---")
+print(f"Standard model: Clean={clean_acc:.4f}, FGSM={fgsm_acc:.4f}, PGD={pgd_acc:.4f}")
+print(f"Adv-trained : Clean={clean_acc_adv:.4f}, FGSM={fgsm_acc_adv:.4f}, PGD={pgd_acc_adv:.4f}")
+
+OUTPUT:
+  

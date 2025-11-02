@@ -1,0 +1,202 @@
+PRACTICAL 6
+
+AIM: 
+Fair Classification and Bias Mitigation using Fairlearn Toolkit 
+A government agency is deploying an AI system to automate screening of applicants for financial aid. During testing, the model shows disproportionately lower approval rates for certain racial and gender groups. To ensure fairness and regulatory compliance, the data science
+team is assigned to audit the model’s decisions and apply bias mitigation techniques using fairness toolkits.
+Detect and mitigate fairness issues in a classification model predicting outcomes across different demographic groups.
+
+1.	Load the UCI Adult Income Dataset and split it into training/testing sets.
+2.	Train a baseline logistic regression or decision tree model to predict income class.
+3.	Analyze fairness metrics across sensitive attributes (e.g., gender, race) using Fairlearn's MetricFrame.
+4.	Apply bias mitigation strategies like reweighing or adversarial debiasing and compare results.
+
+THEORY:
+•	AI models can produce biased predictions against certain protected groups (e.g., race, gender).
+•	Fair classification ensures model outcomes do not systematically disadvantage any group.
+•	Common fairness definitions include Demographic Parity, Equalized Odds, and Predictive Parity.
+•	Bias audit evaluates model decisions using metrics like group-wise accuracy, false positive/negative rates, and disparate impact.
+•	Bias mitigation techniques:
+o	Pre-processing: Modify training data to reduce bias (e.g., reweighting, resampling).
+o	In-processing: Incorporate fairness constraints during model training.
+o	Post-processing: Adjust model predictions to achieve fairness (e.g., thresholding).
+•	Fairlearn toolkit provides metrics, mitigation algorithms, and visualization tools to evaluate and reduce bias.
+•	Applying fairness techniques promotes equitable treatment, regulatory compliance, and responsible AI deployment.
+
+
+
+
+
+
+CODE & OUTPUT:
+!pip install fairlearn
+ 
+import pandas as pd
+import numpy as np
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, confusion_matrix
+import matplotlib.pyplot as plt
+import seaborn as sns
+from fairlearn.metrics import MetricFrame, selection_rate
+from fairlearn.reductions import ExponentiatedGradient, DemographicParity
+from fairlearn.postprocessing import ThresholdOptimizer
+
+url = "https://archive.ics.uci.edu/ml/machine-learning-databases/adult/adult.data"
+columns = ["age","workclass","fnlwgt","education","education-num","marital-status",
+           "occupation","relationship","race","sex","capital-gain","capital-loss",
+           "hours-per-week","native-country","income"]
+data = pd.read_csv(url, names=columns, sep=",\s*", engine='python')
+# Encode target
+data['income'] = data['income'].apply(lambda x: 1 if x=='>50K' else 0)
+# Split features and target
+X = data.drop("income", axis=1)
+y = data["income"]
+# Train-test split
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
+
+ 
+categorical_features = X_train.select_dtypes(include='object').columns
+numeric_features = X_train.select_dtypes(include=['int64','float64']).columns
+preprocessor = ColumnTransformer(
+    transformers=[
+        ('num', StandardScaler(), numeric_features),
+        ('cat', OneHotEncoder(handle_unknown='ignore'), categorical_features)
+    ])
+# Fit-transform training data and convert to dense array
+X_train_enc = preprocessor.fit_transform(X_train)
+X_test_enc = preprocessor.transform(X_test)
+# Convert sparse matrix to dense array
+if hasattr(X_train_enc, "toarray"):
+    X_train_enc = X_train_enc.toarray()
+if hasattr(X_test_enc, "toarray"):
+    X_test_enc = X_test_enc.toarray()
+
+clf_pipeline = Pipeline([
+    ('preprocessor', preprocessor),
+    ('classifier', LogisticRegression(max_iter=1000))
+])
+clf_pipeline.fit(X_train, y_train)
+y_pred = clf_pipeline.predict(X_test)
+
+# Accuracy
+acc_baseline = accuracy_score(y_test, y_pred)
+print(f"Baseline Accuracy: {acc_baseline:.4f}")
+# Confusion Matrix
+cm = confusion_matrix(y_test, y_pred)
+sns.heatmap(cm, annot=True, fmt='d', cmap='Blues')
+plt.title("Baseline Confusion Matrix")
+plt.xlabel("Predicted")
+plt.ylabel("Actual")
+plt.show()
+Baseline Accuracy: 0.8560
+ 
+
+
+sensitive_features_test = X_test[['sex', 'race']]
+metrics = {
+    'accuracy': accuracy_score,
+    'selection_rate': selection_rate
+}
+# Evaluate fairness by gender
+mf_gender = MetricFrame(metrics=metrics, y_true=y_test, y_pred=y_pred,
+                        sensitive_features=sensitive_features_test['sex'])
+print("Fairness metrics by gender:")
+print(mf_gender.by_group)
+# Evaluate fairness by race
+mf_race = MetricFrame(metrics=metrics, y_true=y_test, y_pred=y_pred,
+                      sensitive_features=sensitive_features_test['race'])
+print("\nFairness metrics by race:")
+print(mf_race.by_group)
+
+ 
+mitigator = ExponentiatedGradient(
+    estimator=LogisticRegression(max_iter=1000),
+    constraints=DemographicParity()
+)
+mitigator.fit(
+    X_train_enc, 
+    y_train, 
+    sensitive_features=X_train['sex']
+)
+y_pred_mitigated = mitigator.predict(X_test_enc)
+mf_gender_mitigated = MetricFrame(
+    metrics=metrics,
+    y_true=y_test,
+    y_pred=y_pred_mitigated,
+    sensitive_features=sensitive_features_test['sex']
+)
+print("\nMitigated Fairness metrics by gender (In-Processing):")
+print(mf_gender_mitigated.by_group)
+acc_mitigated = accuracy_score(y_test, y_pred_mitigated)
+print(f"Accuracy after mitigation: {acc_mitigated:.4f}")
+ 
+
+from fairlearn.postprocessing import ThresholdOptimizer
+# Option 1: Use pipeline and raw X
+postprocessor = ThresholdOptimizer(
+    estimator=clf_pipeline,   # baseline pipeline includes preprocessing
+    constraints="equalized_odds",
+    prefit=True
+)
+# Fit on raw training data
+postprocessor.fit(
+    X_train,
+    y_train,
+    sensitive_features=X_train['sex']
+)
+# Predict on raw test data
+y_pred_post = postprocessor.predict(X_test, sensitive_features=X_test['sex'])
+# Compute MetricFrame
+mf_gender_post = MetricFrame(
+    metrics={'accuracy': accuracy_score, 'selection_rate': selection_rate},
+    y_true=y_test,
+    y_pred=y_pred_post,
+    sensitive_features=X_test['sex']
+)
+print("Post-Processing Fairness metrics by gender:")
+print(mf_gender_post.by_group)
+
+ 
+# Bar chart for selection rate (demographic parity)
+df_plot = pd.DataFrame({
+    'Baseline': mf_gender.by_group['selection_rate'],
+    'In-Processing': mf_gender_mitigated.by_group['selection_rate'],
+    'Post-Processing': mf_gender_post.by_group['selection_rate']})
+df_plot.plot(kind='bar', figsize=(8,5))
+plt.title("Selection Rates by Gender (Fairness Comparison)")
+plt.ylabel("Selection Rate")
+plt.show()
+
+ 
+
+# Create intersectional sensitive attribute: Race + Gender
+X_test['intersection'] = X_test['race'] + " & " + X_test['sex']
+metrics = {
+    'accuracy': accuracy_score,
+    'selection_rate': selection_rate
+}
+mf_intersection = MetricFrame(
+    metrics=metrics,
+    y_true=y_test,
+    y_pred=y_pred,  
+    sensitive_features=X_test['intersection']
+)
+print("Intersectional Fairness metrics (Race & Gender):")
+print(mf_intersection.by_group)
+df_intersection_plot = mf_intersection.by_group['selection_rate'].sort_values()
+df_intersection_plot.plot(kind='bar', figsize=(10,5))
+plt.title("Selection Rates by Intersectional Groups (Race & Gender)")
+plt.ylabel("Selection Rate")
+plt.xticks(rotation=45)
+plt.show()
+
+ 
+ 
+
+ 

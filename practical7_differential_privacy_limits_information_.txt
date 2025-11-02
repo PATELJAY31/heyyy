@@ -1,0 +1,175 @@
+PRACTICAL 7
+
+AIM: 
+Differential privacy limits the information that models can leak about individual training samples.
+A health-tech startup is building an AI model to predict the risk of chronic diseases based on sensitive patient data like age, medical history, and lifestyle. While the model performs well, the company must ensure it complies with strict data privacy regulations such as HIPAA and GDPR. The concern is that attackers could extract information about individual patients from the trained model. To address this, the engineering team is assigned to implement Differential Privacy (DP) using the Opacus library in PyTorch, evaluate how much privacy is gained (ε), and understand the impact of privacy constraints on model performance.
+1. Train a classifier (e.g., on a health dataset) using Opacus (PyTorch) with differential privacy.
+2. Compare accuracy and privacy loss (ε).
+
+THEORY:
+Differential Privacy (DP): Ensures models do not leak information about individual training samples.
+•	ε (epsilon): Privacy budget measuring the level of privacy; smaller values mean stronger privacy.
+•	Protects sensitive data like patient medical records and ensures compliance with HIPAA and GDPR.
+•	Opacus (PyTorch): Implements DP by adding noise to gradients and tracking privacy expenditure.
+•	Trade-off: Higher privacy may reduce model accuracy; tuning noise and batch size helps balance privacy and performance.
+•	Evaluation considers both model metrics (accuracy, F1-score) and privacy guarantees (ε).
+
+CODE:
+!pip install torch torchvision opacus matplotlib
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from torch.utils.data import DataLoader
+from torchvision import datasets, transforms
+from opacus import PrivacyEngine
+import matplotlib.pyplot as plt
+transform = transforms.Compose([
+    transforms.ToTensor(),
+    transforms.Normalize((0.1307,), (0.3081,))
+])
+train_dataset = datasets.MNIST(root='./data', train=True, download=True, transform=transform)
+test_dataset = datasets.MNIST(root='./data', train=False, download=True, transform=transform)
+train_loader = DataLoader(train_dataset, batch_size=64, shuffle=True)
+test_loader = DataLoader(test_dataset, batch_size=256, shuffle=False)
+
+
+class SimpleNN(nn.Module):
+    def __init__(self):
+        super(SimpleNN, self).__init__()
+        self.flatten = nn.Flatten()
+        self.fc1 = nn.Linear(28*28, 128)
+        self.relu = nn.ReLU()
+        self.fc2 = nn.Linear(128, 10)
+    def forward(self, x):
+        x = self.flatten(x)
+        x = self.relu(self.fc1(x))
+        x = self.fc2(x)
+        return x
+model = SimpleNN()
+def train(model, train_loader, optimizer, criterion, device):
+    model.train()
+    total_loss = 0
+    for images, labels in train_loader:
+        images, labels = images.to(device), labels.to(device)
+        optimizer.zero_grad()
+        outputs = model(images)
+        loss = criterion(outputs, labels)
+        loss.backward()
+        optimizer.step()
+        total_loss += loss.item()
+    return total_loss / len(train_loader)
+def test(model, test_loader, device):
+    model.eval()
+    correct = 0
+    total = 0
+    with torch.no_grad():
+        for images, labels in test_loader:
+            images, labels = images.to(device), labels.to(device)
+            outputs = model(images)
+            _, predicted = torch.max(outputs, 1)
+            total += labels.size(0)
+            correct += (predicted == labels).sum().item()
+    return correct / total
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+model = SimpleNN().to(device)
+criterion = nn.CrossEntropyLoss()
+optimizer = optim.SGD(model.parameters(), lr=0.1)
+epochs = 5
+for epoch in range(epochs):
+    loss = train(model, train_loader, optimizer, criterion, device)
+    acc = test(model, test_loader, device)
+    print(f"Epoch {epoch+1}: Loss={loss:.4f}, Test Accuracy={acc:.4f}")
+
+from opacus import PrivacyEngine
+model_dp = SimpleNN().to(device)
+optimizer_dp = optim.SGD(model_dp.parameters(), lr=0.1)
+criterion = nn.CrossEntropyLoss()
+privacy_engine = PrivacyEngine()
+target_epsilon = 2.0
+target_delta = 1e-5
+epochs = 5  
+model_dp, optimizer_dp, train_loader = privacy_engine.make_private_with_epsilon(
+    module=model_dp,
+    optimizer=optimizer_dp,
+    data_loader=train_loader,
+    target_epsilon=target_epsilon,
+    target_delta=target_delta,
+    max_grad_norm=1.0,
+    epochs=epochs
+)
+for epoch in range(epochs):
+    loss = train(model_dp, train_loader, optimizer_dp, criterion, device)
+    acc = test(model_dp, test_loader, device)
+    print(f"Epoch {epoch+1}: Loss={loss:.4f}, Test Acc={acc:.4f}, ε={target_epsilon:.2f}")
+
+import matplotlib.pyplot as plt
+non_dp_accs = []
+dp_accs = []
+epochs = 5
+for epoch in range(epochs):
+    loss = train(model, train_loader, optimizer, criterion, device)
+    acc = test(model, test_loader, device)
+    non_dp_accs.append(acc)
+    print(f"Non-DP Epoch {epoch+1}: Loss={loss:.4f}, Test Accuracy={acc:.4f}")
+for epoch in range(epochs):
+    loss = train(model_dp, train_loader, optimizer_dp, criterion, device)
+    acc = test(model_dp, test_loader, device)
+    dp_accs.append(acc)
+    print(f"DP Epoch {epoch+1}: Loss={loss:.4f}, Test Accuracy={acc:.4f}, ε={target_epsilon:.2f}")
+
+plt.figure(figsize=(8,5))
+plt.plot(range(1, epochs+1), non_dp_accs, marker='o', label="Non-DP")
+plt.plot(range(1, epochs+1), dp_accs, marker='o', label="DP")
+plt.xlabel("Epoch")
+plt.ylabel("Test Accuracy")
+plt.title("Non-DP vs DP Model Accuracy")
+plt.legend()
+plt.grid(True)
+plt.show()
+noise_values = [0.5, 1.0, 2.0]
+results = []
+for noise in noise_values:
+    model_temp = SimpleNN().to(device)
+    optimizer_temp = optim.SGD(model_temp.parameters(), lr=0.1)
+    privacy_engine_temp = PrivacyEngine()
+  model_temp, optimizer_temp, train_loader_dp_temp = privacy_engine_temp.make_private(
+        module=model_temp,
+        optimizer=optimizer_temp,
+        data_loader=train_loader,
+        noise_multiplier=noise,
+        max_grad_norm=1.0
+    )
+
+    for epoch in range(5):
+        train(model_temp, train_loader_dp_temp, optimizer_temp, criterion, device)
+    acc = test(model_temp, test_loader, device)
+    epsilon = privacy_engine_temp.accountant.get_epsilon(delta=1e-5)
+    results.append((noise, acc, epsilon))
+noises, accs, epsilons = zip(*results)
+plt.figure(figsize=(8,5))
+plt.plot(epsilons, accs, marker='o')
+plt.xlabel("ε (Privacy)")
+plt.ylabel("Test Accuracy")
+plt.title("Privacy-Utility Tradeoff")
+plt.grid(True)
+plt.show()
+
+
+
+
+
+
+
+
+OUTPUT:
+ 
+ 
+ 
+ 
+
+ 
+
+
+ 
+
+ 

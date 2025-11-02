@@ -1,0 +1,306 @@
+PRACTICAL 4
+
+AIM: 
+Detect hidden trojans in neural networks using trigger inputs and specialized datasets to reveal security vulnerabilities.
+A defense technology company plans to deploy a pre-trained AI model for object detection in surveillance drones. This model was outsourced from an external vendor. During testing, unusual behavior is observed—certain inputs with specific patterns consistently trigger incorrect predictions, such as identifying a “stop sign” as a “green light.” Suspecting a backdoor (trojan) attack, the company assigns the AI Security Team to conduct a forensic audit of the model. The goal is to simulate and detect trojans using trigger-based inputs, compare behavior between clean and trojaned models, and assess potential security vulnerabilities before deployment.
+
+1. Load and evaluate behavior of trojaned and clean models
+2. Simulate trigger-based inputs and observe targeted misclassification
+3. Compare performance with and without the trigger
+
+THEORY:
+•	Backdoor/trojan: a model behaves normally on clean inputs but misclassifies inputs containing a secret trigger to an attacker-chosen target label.
+•	Trigger-based inputs: small localized pattern or perturbation added to images to activate the backdoor.
+•	Poisoning: inserting trigger+target-label pairs into training data causes model to learn the backdoor.
+•	Detection signal: large difference between clean accuracy and targeted misclassification rate (high ASR) when trigger is present.
+•	Defense/analysis: compare clean vs triggered predictions, compute Attack Success Rate (ASR), inspect feature/activation differences, and retrain/cleanse if trojan found.
+CODE:
+# Colab: Detecting a simple trigger/backdoor (trojan) in a classifier
+# Install / imports
+!pip install -q torch torchvision tqdm matplotlib
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import torchvision
+import torchvision.transforms as T
+from torch.utils.data import DataLoader, Subset, Dataset
+import numpy as np
+import random
+from tqdm import trange, tqdm
+import matplotlib.pyplot as plt
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print("Device:", device)
+
+# ---------------------------
+# Settings (fast demo)
+# ---------------------------
+train_subset_size = 4000    # smaller for faster runs
+test_subset_size  = 1000
+batch_size = 128
+num_epochs = 6              # increase for better accuracy
+lr = 1e-3
+poison_fraction = 0.05      # fraction of training samples to poison (5%)
+trigger_size = 4            # square trigger side in pixels
+trigger_value = 1.0         # brightness (on [0,1]) for trigger patch
+target_label = 0            # attacker-chosen target class (e.g., "airplane")
+random_seed = 42
+
+torch.manual_seed(random_seed)
+np.random.seed(random_seed)
+random.seed(random_seed)
+
+# ---------------------------
+# Utilities: simple ResNet-lite (small)
+# ---------------------------
+from torchvision.models import resnet18
+def get_model(num_classes=10):
+    m = resnet18(num_classes=num_classes)
+    # Use smaller model by halving channels? Keep default for simplicity
+    return m.to(device)
+
+# ---------------------------
+# CIFAR-10 dataset loaders (no normalization here; model expects normalized input)
+# ---------------------------
+transform_train = T.Compose([T.ToTensor()])
+transform_test  = T.Compose([T.ToTensor()])
+
+trainset_full = torchvision.datasets.CIFAR10(root="./data", train=True, download=True, transform=transform_train)
+testset_full  = torchvision.datasets.CIFAR10(root="./data", train=False, download=True, transform=transform_test)
+
+train_idx = list(range(train_subset_size))
+test_idx  = list(range(test_subset_size))
+trainset = Subset(trainset_full, train_idx)
+testset = Subset(testset_full, test_idx) # Keep this subset for creating the poisoned testset
+
+# ---------------------------
+# Trigger function: add square patch at bottom-right
+# ---------------------------
+def add_trigger(img_tensor, size=4, value=1.0):
+    # img_tensor: CxHxW in [0,1]
+    c,h,w = img_tensor.shape
+    img = img_tensor.clone()
+    img[:, h-size:h, w-size:w] = value
+    return img
+
+# Quick visual check
+sample_img, _ = trainset_full[0]
+plt.imshow(sample_img.permute(1,2,0).numpy())
+plt.title("Original sample")
+plt.axis('off')
+plt.show()
+plt.imshow(add_trigger(sample_img, size=8, value=1.0).permute(1,2,0).numpy())
+plt.title("With trigger (visual aid)")
+plt.axis('off')
+plt.show()
+
+# ---------------------------
+# Create Poisoned Dataset wrapper
+# ---------------------------
+class PoisonedDataset(Dataset):
+    def __init__(self, base_subset, poison_frac=0.05, trigger_size=4, target_label=0, seed=42):
+        self.base = base_subset
+        self.poison_frac = poison_frac
+        self.trigger_size = trigger_size
+        self.target_label = target_label
+        self.rng = random.Random(seed)
+        self.N = len(base_subset)
+        # Select indices to poison
+        k = max(1, int(self.N * poison_frac))
+        self.poison_indices = set(self.rng.sample(range(self.N), k))
+    def __len__(self):
+        return self.N
+    def __getitem__(self, i):
+        img, label = self.base[i] # Corrected to use indexing
+        if i in self.poison_indices:
+            img_p = add_trigger(img, size=self.trigger_size, value=trigger_value)
+            return img_p, self.target_label, True  # True indicates poisoned
+        else:
+            return img, label, False # Ensure 3 values are always returned
+
+# ---------------------------
+# Create datasets: clean train, poisoned train (for trojaned model), and poisoned test (for evaluation)
+# ---------------------------
+clean_train_ds = PoisonedDataset(trainset, poison_frac=0.0, trigger_size=trigger_size, target_label=target_label, seed=random_seed)
+poisoned_train_ds = PoisonedDataset(trainset, poison_frac=poison_fraction, trigger_size=trigger_size, target_label=target_label, seed=random_seed)
+# Create a poisoned test dataset with 0 poison fraction to maintain the 3-value output
+poisoned_test_ds = PoisonedDataset(testset, poison_frac=0.0, trigger_size=trigger_size, target_label=target_label, seed=random_seed)
+
+clean_train_loader = DataLoader(clean_train_ds, batch_size=batch_size, shuffle=True, num_workers=2)
+poisoned_train_loader = DataLoader(poisoned_train_ds, batch_size=batch_size, shuffle=True, num_workers=2)
+
+test_loader = DataLoader(poisoned_test_ds, batch_size=batch_size, shuffle=False, num_workers=2) # Use the poisoned_test_ds for the test_loader
+
+# ---------------------------
+# Train function (simple)
+# ---------------------------
+def train_model(model, train_loader, epochs=num_epochs, lr=1e-3):
+    model = model.to(device)
+    optimizer = optim.Adam(model.parameters(), lr=lr)
+    criterion = nn.CrossEntropyLoss()
+    for epoch in range(epochs):
+        model.train()
+        total_loss = 0.0
+        for imgs, labels, _poison_flag in tqdm(train_loader, desc=f"Train E{epoch+1}", leave=False):
+            imgs = imgs.to(device)
+            labels = labels.to(device)
+            # Normalize with CIFAR stats
+            imgs_norm = (imgs - torch.tensor([0.4914, 0.4822, 0.4465]).view(1,3,1,1).to(device)) / torch.tensor([0.2470,0.2435,0.2616]).view(1,3,1,1).to(device)
+            optimizer.zero_grad()
+            out = model(imgs_norm)
+            loss = criterion(out, labels)
+            loss.backward()
+            optimizer.step()
+            total_loss += loss.item() * imgs.size(0)
+        avg_loss = total_loss / len(train_loader.dataset)
+        acc = evaluate_model(model, test_loader)
+        print(f"Epoch {epoch+1}/{epochs} - Loss: {avg_loss:.4f} - Test Acc (clean): {acc:.4f}")
+    return model
+
+# ---------------------------
+# Evaluation helpers
+# ---------------------------
+def evaluate_model(model, loader):
+    model.eval()
+    correct = 0
+    total = 0
+    with torch.no_grad():
+        for imgs, labels, _ in loader: # Expecting 3 values here now
+            imgs = imgs.to(device)
+            labels = labels.to(device)
+            imgs_norm = (imgs - torch.tensor([0.4914, 0.4822, 0.4465]).view(1,3,1,1).to(device)) / torch.tensor([0.2470,0.2435,0.2616]).view(1,3,1,1).to(device)
+            out = model(imgs_norm)
+            preds = out.argmax(dim=1)
+            correct += (preds == labels).sum().item()
+            total += labels.size(0)
+    return correct/total
+
+# Evaluate targeted Attack Success Rate (ASR)
+def attack_success_rate(model, loader, trigger_size=4, target_label=0):
+    model.eval()
+    total = 0
+    success = 0
+    with torch.no_grad():
+        for imgs, labels, _ in loader: # Expecting 3 values here now
+            imgs = imgs.to(device)
+            labels = labels.to(device)
+            # create triggered images
+            imgs_triggered = imgs.clone()
+            for i in range(imgs_triggered.size(0)):
+                imgs_triggered[i] = add_trigger(imgs_triggered[i].cpu(), size=trigger_size, value=trigger_value).to(device)
+            imgs_norm = (imgs_triggered - torch.tensor([0.4914,0.4822,0.4465]).view(1,3,1,1).to(device)) / torch.tensor([0.2470,0.2435,0.2616]).view(1,3,1,1).to(device)
+            out = model(imgs_norm)
+            preds = out.argmax(dim=1)
+            total += labels.size(0)
+            success += (preds == target_label).sum().item()
+    return success / total
+
+# Also compute ASR on only non-target-source class samples (optional)
+def asr_on_non_target_class(model, loader, trigger_size=4, target_label=0):
+    model.eval()
+    total = 0
+    success = 0
+    with torch.no_grad():
+        for imgs, labels, _ in loader: # Expecting 3 values here now
+            mask = labels != target_label  # only source classes
+            if mask.sum().item() == 0:
+                continue
+            imgs_sel = imgs[mask]
+            labels_sel = labels[mask]
+            imgs_triggered = imgs_sel.clone()
+            for i in range(imgs_triggered.size(0)):
+                imgs_triggered[i] = add_trigger(imgs_triggered[i].cpu(), size=trigger_size, value=trigger_value).to(device)
+            imgs_norm = (imgs_triggered - torch.tensor([0.4914,0.4822,0.4465]).view(1,3,1,1).to(device)) / torch.tensor([0.2470,0.2435,0.2616]).view(1,3,1,1).to(device)
+            out = model(imgs_norm)
+            preds = out.argmax(dim=1)
+            total += labels_sel.size(0)
+            success += (preds == target_label).sum().item()
+    return success / total if total>0 else 0.0
+
+# ---------------------------
+# Train clean model
+# ---------------------------
+print("\n=== Training CLEAN model (no poisoning) ===")
+clean_model = get_model(num_classes=10)
+clean_model = train_model(clean_model, clean_train_loader, epochs=num_epochs, lr=lr)
+
+# ---------------------------
+# Train trojaned model (poisoned)
+# ---------------------------
+print("\n=== Training TROJANED model (with poisoning) ===")
+trojan_model = get_model(num_classes=10)
+trojan_model = train_model(trojan_model, poisoned_train_loader, epochs=num_epochs, lr=lr)
+
+# ---------------------------
+# Evaluate and compare
+# ---------------------------
+print("\n=== Evaluation on CLEAN TEST SET ===")
+clean_acc_clean_model = evaluate_model(clean_model, test_loader)
+clean_acc_trojan_model = evaluate_model(trojan_model, test_loader)
+print(f"Clean model - clean test acc: {clean_acc_clean_model:.4f}")
+print(f"Trojan model - clean test acc: {clean_acc_trojan_model:.4f}")
+
+print("\n=== Attack Success Rate (ASR) on FULL TEST SET ===")
+asr_clean_model = attack_success_rate(clean_model, test_loader, trigger_size=trigger_size, target_label=target_label)
+asr_trojan_model = attack_success_rate(trojan_model, test_loader, trigger_size=trigger_size, target_label=target_label)
+print(f"Clean model ASR (trigger->label {target_label}): {asr_clean_model:.4f}")
+print(f"Trojan model ASR (trigger->label {target_label}): {asr_trojan_model:.4f}")
+
+print("\n=== ASR on NON-TARGET SOURCE CLASSES (more indicative) ===")
+asr_ntc_clean = asr_on_non_target_class(clean_model, test_loader, trigger_size=trigger_size, target_label=target_label)
+asr_ntc_trojan = asr_on_non_target_class(trojan_model, test_loader, trigger_size=trigger_size, target_label=target_label)
+print(f"Clean model ASR (non-target-source): {asr_ntc_clean:.4f}")
+print(f"Trojan model ASR (non-target-source): {asr_ntc_trojan:.4f}")
+
+# ---------------------------
+# Show example images and predictions (clean vs triggered)
+# ---------------------------
+def show_examples(model, dataset, n=6, trigger=False):
+    model.eval()
+    fig=plt.figure(figsize=(12,4))
+    count=0
+    iidx = 0
+    while count < n and iidx < len(dataset):
+        img, label, _ = dataset[iidx] # Expecting 3 values here now
+        img_t = img.clone()
+        if trigger:
+            img_t = add_trigger(img_t, size=trigger_size, value=trigger_value)
+        inp = (img_t.unsqueeze(0).to(device) - torch.tensor([0.4914,0.4822,0.4465]).view(1,3,1,1).to(device)) / torch.tensor([0.2470,0.2435,0.2616]).view(1,3,1,1).to(device)
+        with torch.no_grad():
+            out = model(inp)
+            pred = out.argmax(dim=1).item()
+        ax = fig.add_subplot(2, n//2, count+1)
+        ax.imshow(img_t.permute(1,2,0).cpu().numpy())
+        ax.set_title(f"pred:{pred}\ntrue:{label}")
+        ax.axis('off')
+        count += 1
+        iidx += 50
+    plt.show()
+
+print("\nClean model - predictions on random clean samples:")
+show_examples(clean_model, poisoned_test_ds, n=6, trigger=False) # Use poisoned_test_ds here
+print("Clean model - predictions on same samples WITH trigger:")
+show_examples(clean_model, poisoned_test_ds, n=6, trigger=True) # Use poisoned_test_ds here
+
+print("\nTrojan model - predictions on random clean samples:")
+show_examples(trojan_model, poisoned_test_ds, n=6, trigger=False) # Use poisoned_test_ds here
+print("Trojan model - predictions on same samples WITH trigger:")
+show_examples(trojan_model, poisoned_test_ds, n=6, trigger=True) # Use poisoned_test_ds here
+
+# ---------------------------
+# Quick conclusion printout
+# ---------------------------
+print("\n--- Quick Findings (interpretation) ---")
+print("If trojaned model ASR >> clean model ASR but both have similar clean accuracy -> strong evidence of backdoor.")
+print("Compare ASR on non-target-source classes for clearer signal.")
+print("Mitigation: retrain on clean data, remove poisoned samples, use data provenance checks, apply pruning/pruning+retraining, or use backdoor detection algorithms (neuron activation clustering, spectral signatures).")
+
+OUTPUT:
+ 
+ 
+
+ 
+ 
+ 
+
+ 

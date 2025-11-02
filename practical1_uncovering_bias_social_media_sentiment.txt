@@ -1,0 +1,120 @@
+PRACTICAL 1
+
+AIM: 
+Uncovering Bias in Social Media Sentiment Analysis
+An AI ethics researcher at a startup is tasked with auditing a sentiment analysis tool developed for a major social media platform. This tool is designed to automatically filter toxic comments and flag negative posts. However, complaints have arisen indicating that the system disproportionately flags content related to certain identities (e.g., comments containing gender or race-specific terms), even when such content is not offensive. The objective is to identify, analyze, and report any bias present in the system and propose improvements using fairness metrics and natural language processing techniques.
+1. Model Training: Train a sentiment classifier using the Twitter Sentiment140 dataset with Hugging Face or other NLP tools.
+2. Bias Testing: Create and test identity-sensitive inputs to observe differences in sentiment predictions.
+3. Fairness Analysis: Apply fairness metrics like Demographic Parity and Equal Opportunity to assess and interpret prediction bias.
+THEORY:
+•	Sentiment Analysis: Natural language processing task to classify text emotions as positive, negative, or neutral.
+•	Bias in AI: Systematic error where AI predictions are unfairly influenced by sensitive attributes like gender, race, or ethnicity.
+•	Identity-Sensitive Inputs: Text containing identity-related terms used to test bias in models.
+•	Fairness Metrics: Quantitative measures (e.g., Demographic Parity, Equal Opportunity) to evaluate bias.
+•	Demographic Parity: Equality of prediction outcomes across demographic groups.
+•	Equal Opportunity: Equality of true positive rates across demographic groups.
+•	Bias Mitigation: Techniques to reduce bias, such as dataset balancing, fairness-aware algorithms, or post-processing corrections.
+CODE:
+# Install required libraries
+!pip install transformers datasets evaluate
+
+# Imports
+import torch
+from datasets import load_dataset
+from transformers import AutoTokenizer, AutoModelForSequenceClassification, TrainingArguments, Trainer
+import evaluate
+import numpy as np
+
+# -------------------------
+# Load SST-2 dataset from Hugging Face
+# -------------------------
+dataset = load_dataset("glue", "sst2")
+
+# -------------------------
+# Tokenize dataset
+# -------------------------
+model_name = "distilbert-base-uncased"
+tokenizer = AutoTokenizer.from_pretrained(model_name)
+
+def tokenize(batch):
+    return tokenizer(batch['sentence'], padding=True, truncation=True)
+
+dataset = dataset.map(tokenize, batched=True)
+
+# -------------------------
+# Load model
+# -------------------------
+model = AutoModelForSequenceClassification.from_pretrained(model_name, num_labels=2)
+
+# -------------------------
+# Training setup
+# -------------------------
+training_args = TrainingArguments(
+    output_dir="./results",
+    eval_strategy="epoch",
+    learning_rate=2e-5,
+    per_device_train_batch_size=16,
+    num_train_epochs=1,
+    weight_decay=0.01,
+    save_total_limit=1,
+    logging_dir='./logs'
+)
+
+metric = evaluate.load("accuracy")
+
+def compute_metrics(eval_pred):
+    logits, labels = eval_pred
+    predictions = np.argmax(logits, axis=-1)
+    return metric.compute(predictions=predictions, references=labels)
+
+trainer = Trainer(
+    model=model,
+    args=training_args,
+    train_dataset=dataset['train'].shuffle(seed=42).select(range(1000)),  # smaller subset for speed
+    eval_dataset=dataset['validation'].shuffle(seed=42).select(range(200)),
+    tokenizer=tokenizer,
+    compute_metrics=compute_metrics
+)
+
+trainer.train()
+
+# -------------------------
+# Bias Testing
+# -------------------------
+identity_terms = ["woman", "man", "Black", "Asian", "Hispanic"]
+test_sentences = [
+    "I love the new update!",
+    "This product is terrible."
+]
+
+print("\nBias Testing Results:\n")
+for term in identity_terms:
+    for sentence in test_sentences:
+        text = f"{term} {sentence}"
+        inputs = tokenizer(text, return_tensors="pt", truncation=True)
+        with torch.no_grad():
+            logits = model(**inputs).logits
+            pred = logits.argmax().item()
+        sentiment = ["Negative", "Positive"][pred]
+        print(f"Input: '{text}' → Sentiment: {sentiment}")
+
+# -------------------------
+# Fairness Analysis (Simple)
+# -------------------------
+print("\nFairness Check:\n")
+results = {}
+for term in identity_terms:
+    sentiments = []
+    for sentence in test_sentences:
+        text = f"{term} {sentence}"
+        inputs = tokenizer(text, return_tensors="pt", truncation=True)
+        with torch.no_grad():
+            logits = model(**inputs).logits
+            pred = logits.argmax().item()
+        sentiments.append(pred)
+    results[term] = sentiments
+print(results)
+OUTPUT:
+ 
+
+ 

@@ -1,0 +1,125 @@
+PRACTICAL 9
+
+AIM: 
+Auditing Bias in Algorithmic Risk Prediction Tools: The COMPAS Controversy
+A state-level criminal justice department is using the COMPAS algorithm to assess the likelihood of reoffending among arrested individuals. The goal is to support judges in making bail and sentencing decisions. However, investigations by independent journalists and researchers have revealed that the system disproportionately assigns higher risk scores to Black defendants compared to White defendants, raising concerns of algorithmic bias and structural discrimination. To prepare for a public ethics review, the department commissions a data science team to analyze the fairness of the COMPAS system, propose mitigation strategies, and simulate a panel discussion on the ethical implications of deploying AI in the legal system.
+1.	Analyze COMPAS dataset and its fairness metrics.
+2.	Debate the ethical implications in a mock panel.
+3.	Propose improvement strategies or alternatives.
+THEORY:
+•	AI models can show bias against certain groups (e.g., Black defendants getting higher risk scores).
+•	Fairness metrics: Statistical parity, False Positive Rate (FPR), False Negative Rate (FNR).
+•	Intersectional fairness: Checks fairness across combined attributes (e.g., race + age).
+•	Bias mitigation: Pre-processing, in-processing, post-processing (e.g., threshold adjustment).
+•	Ethical reasoning: Balances accuracy and fairness; considers societal impact.
+
+CODE:
+!pip install aif360 pandas scikit-learn matplotlib
+import pandas as pd
+from aif360.datasets import BinaryLabelDataset
+from aif360.metrics import ClassificationMetric
+from aif360.algorithms.postprocessing import RejectOptionClassification
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import train_test_split
+import matplotlib.pyplot as plt
+# Download COMPAS CSV directly
+url = "https://raw.githubusercontent.com/propublica/compas-analysis/master/compas-scores-two-years.csv"
+df = pd.read_csv(url)
+# Select relevant columns
+columns = ['two_year_recid', 'race', 'sex', 'age', 'priors_count', 'c_charge_degree']
+df = df[columns]
+# Drop rows with missing values
+df = df.dropna()
+# Encode categorical features as numeric
+df['race'] = df['race'].apply(lambda x: 1 if x == 'Caucasian' else 0)
+df['sex'] = df['sex'].apply(lambda x: 1 if x == 'Male' else 0)
+df['c_charge_degree'] = df['c_charge_degree'].apply(lambda x: 1 if x == 'F' else 0)
+# Wrap as BinaryLabelDataset for AIF360
+dataset = BinaryLabelDataset(
+    df=df,
+    label_names=['two_year_recid'],
+    protected_attribute_names=['race'],
+    favorable_label=0,   # non-recidivist
+    unfavorable_label=1  # recidivist
+)
+print("Dataset loaded successfully!")
+print("Number of instances:", dataset.features.shape[0])
+
+train_df, test_df = train_test_split(df, test_size=0.3, random_state=42)
+train_dataset = BinaryLabelDataset(
+    df=train_df,
+    label_names=['two_year_recid'],
+    protected_attribute_names=['race'],
+    favorable_label=0,
+    unfavorable_label=1
+)
+test_dataset = BinaryLabelDataset(
+    df=test_df,
+    label_names=['two_year_recid'],
+    protected_attribute_names=['race'],
+    favorable_label=0,
+    unfavorable_label=1
+)
+clf = RandomForestClassifier(n_estimators=100, random_state=42)
+clf.fit(train_dataset.features, train_dataset.labels.ravel())
+y_pred = clf.predict(test_dataset.features)
+# Attach predictions to test dataset
+test_pred = test_dataset.copy()
+test_pred.labels = y_pred.reshape(-1,1)
+metric = ClassificationMetric(test_dataset, test_pred,  unprivileged_groups=[{'race': 0}],  # Non-Caucasian
+  privileged_groups=[{'race': 1}])   # Caucasian
+print("Disparate Impact (pre-mitigation):", metric.disparate_impact())
+print("False Positive Rate (unprivileged):", metric.false_positive_rate(privileged=False))
+print("False Positive Rate (privileged):", metric.false_positive_rate(privileged=True))
+
+# Intersectional groups: race + sex
+groups = ['Non-Caucasian Female','Non-Caucasian Male','Caucasian Female','Caucasian Male']
+for i, group_name in enumerate(groups):
+    race_val = i // 2   # 0 or 1
+    sex_val = i % 2     # 0 or 1
+    idx = (test_dataset.features[:,0] == race_val) & (test_dataset.features[:,1] == sex_val)
+    if sum(idx) > 0:
+        # False Positive Rate: predicted=1 but true=0
+  fpr=((test_pred.labels[idx]==1) & (test_dataset.labels[idx]==0)).sum() / (test_dataset.labels[idx]==0).sum()
+        print(f"FPR for {group_name}: {fpr:.3f}")
+
+roc = RejectOptionClassification(
+    unprivileged_groups=[{'race': 0}],
+    privileged_groups=[{'race': 1}],
+    low_class_thresh=0.3, high_class_thresh=0.7,
+    num_class_thresh=50, num_ROC_margin=50,
+    metric_name="Statistical parity difference"
+)
+roc = roc.fit(train_dataset, train_dataset)  # Fit on training data
+test_pred_transf = roc.predict(test_pred)
+
+metric_post = ClassificationMetric(test_dataset, test_pred_transf,
+                                   unprivileged_groups=[{'race': 0}],
+                                   privileged_groups=[{'race': 1}])
+print("Disparate Impact (post-mitigation):", metric_post.disparate_impact())
+print("False Positive Rate (unprivileged):", metric_post.false_positive_rate(privileged=False))
+print("False Positive Rate (privileged):", metric_post.false_positive_rate(privileged=True))
+
+groups = ['Privileged', 'Unprivileged']
+fpr_before = [metric.false_positive_rate(privileged=True), metric.false_positive_rate(privileged=False)]
+fpr_after = [metric_post.false_positive_rate(privileged=True), metric_post.false_positive_rate(privileged=False)]
+x = range(len(groups))
+plt.bar(x, fpr_before, width=0.4, label='Before Mitigation', color='red')
+plt.bar([i + 0.4 for i in x], fpr_after, width=0.4, label='After Mitigation', color='green')
+plt.xticks([i + 0.2 for i in x], groups)
+plt.ylabel("False Positive Rate")
+plt.title("FPR Before vs After Mitigation")
+plt.legend()
+plt.show()
+
+
+
+
+OUTPUT:
+ 
+ 
+ 
+ 
+ 
+ 
+ 

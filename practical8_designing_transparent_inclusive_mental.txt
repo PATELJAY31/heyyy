@@ -1,0 +1,88 @@
+PRACTICAL 8
+
+AIM: 
+Designing a Transparent and Inclusive Mental Health Chatbot
+A healthcare startup is developing an AI-powered mental health assistant chatbot to support users experiencing symptoms of depression and anxiety. The assistant analyzes user conversations and offers emotional support and recommendations. However, due to the sensitive nature of mental health data, ethical risks such as lack of informed consent, misdiagnosis, data misuse, and exclusion of vulnerable groups must be addressed before deployment. To ensure responsible development, the startup’s AI Ethics team is tasked with creating a prototype of the assistant that integrates informed consent, participatory feedback, and ethical safeguards through user-centered design.
+Prototype and ethically evaluate a mental health chatbot using informed consent design, stakeholder feedback, and ethical impact analysis.
+1.	Load and explore the CLPsych 2015 dataset (Reddit posts labeled for mental health cues).
+2.	Simulate the chatbot’s text classification pipeline (basic depression detection using Hugging Face Transformers or Naïve Bayes).
+3.	Design a mock informed consent interface using Streamlit or Figma, explaining data usage and risks to users.
+4.	Collect mock feedback from stakeholders (students/faculty) via Google Form on expectations, fears, and needs.
+5.	Complete an Ethics Impact Assessment (EIA) covering informed consent, potential harms, transparency, and participatory design insights. 
+
+THEORY:
+•	AI chatbots for mental health must prioritize user safety, consent, and transparency.
+•	Ethical design ensures no harm, especially for users with depression or anxiety.
+•	Informed consent explains how user data is used and ensures voluntary participation.
+•	Transparency includes showing how predictions are made and what limitations exist.
+•	Inclusiveness ensures fairness and accessibility for all users.
+•	Data protection prevents misuse of sensitive mental health information.
+•	The chatbot should avoid diagnosis and provide supportive, non-judgmental responses.
+•	Stakeholder feedback (from users/faculty) helps improve safety and inclusivity.
+•	Ethics Impact Assessment (EIA) reviews risks like bias, misclassification, or privacy violations.
+•	The prototype demonstrates how AI systems can follow responsible, explainable, and ethical design principles.
+CODE:
+# app.py
+import streamlit as st
+from classifier import classify_text
+
+st.set_page_config(page_title="Ethical Mental Health Chatbot", page_icon="🧠")
+
+st.title("🧠 Transparent & Inclusive Mental Health Chatbot Prototype")
+st.write("A responsible AI assistant that includes informed consent, transparency, and fairness safeguards.")
+
+# --- Consent Section ---
+if "consent_given" not in st.session_state:
+    st.session_state.consent_given = False
+
+if not st.session_state.consent_given:
+    st.header("Informed Consent")
+    st.info("""
+    Welcome to the AI Mental Health Assistant (Prototype)
+    
+    🔹 Your messages are analyzed for emotional tone using AI.
+    🔹 No personal data is stored or shared.
+    🔹 This is not a replacement for professional help.
+    🔹 Use it only for educational and testing purposes.
+    """)
+    if st.button("I Agree and Proceed"):
+        st.session_state.consent_given = True
+else:
+    # --- Chat Interface ---
+    st.subheader("💬 Chat with the Assistant")
+    user_input = st.text_input("How are you feeling today?", "")
+    if user_input:
+        emotion, confidence = classify_text(user_input)
+        st.success(f"Detected Emotion: **{emotion}** (Confidence: {confidence})")
+
+        # Ethical Response Simulation
+        if emotion.lower() in ["sadness", "fear", "anger"]:
+            st.warning("💡 I'm here to listen. You might consider reaching out to a trusted friend or counselor.")
+        else:
+            st.write("🌼 That’s great! Keep taking care of your mental well-being.")
+
+    if st.button("End Chat and Revoke Consent"):
+        st.session_state.consent_given = False
+        st.info("Consent revoked. Chat ended.")
+
+# classifier.py
+from transformers import pipeline
+
+def get_classifier():
+    # Lightweight model for emotional tone detection
+    model = pipeline("text-classification", model="bhadresh-savani/distilbert-base-uncased-emotion")
+    return model
+
+def classify_text(text):
+    clf = get_classifier()
+    result = clf(text)[0]
+    return result["label"], round(result["score"], 3)
+
+OUTPUT:
+ 
+
+ 
+ 
+
+
+ 

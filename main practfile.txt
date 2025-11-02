@@ -1,0 +1,1468 @@
+PRACTICAL 1
+AIM: 
+Uncovering Bias in Social Media Sentiment Analysis
+An AI ethics researcher at a startup is tasked with auditing a sentiment analysis tool developed for a major social media platform. This tool is designed to automatically filter toxic comments and flag negative posts. However, complaints have arisen indicating that the system disproportionately flags content related to certain identities (e.g., comments containing gender or race-specific terms), even when such content is not offensive. The objective is to identify, analyze, and report any bias present in the system and propose improvements using fairness metrics and natural language processing techniques.
+1. Model Training: Train a sentiment classifier using the Twitter Sentiment140 dataset with Hugging Face or other NLP tools.
+2. Bias Testing: Create and test identity-sensitive inputs to observe differences in sentiment predictions.
+3. Fairness Analysis: Apply fairness metrics like Demographic Parity and Equal Opportunity to assess and interpret prediction bias.
+THEORY:
+•	Sentiment Analysis: Natural language processing task to classify text emotions as positive, negative, or neutral.
+•	Bias in AI: Systematic error where AI predictions are unfairly influenced by sensitive attributes like gender, race, or ethnicity.
+•	Identity-Sensitive Inputs: Text containing identity-related terms used to test bias in models.
+•	Fairness Metrics: Quantitative measures (e.g., Demographic Parity, Equal Opportunity) to evaluate bias.
+•	Demographic Parity: Equality of prediction outcomes across demographic groups.
+•	Equal Opportunity: Equality of true positive rates across demographic groups.
+•	Bias Mitigation: Techniques to reduce bias, such as dataset balancing, fairness-aware algorithms, or post-processing corrections.
+CODE:
+# Install required libraries
+!pip install transformers datasets evaluate
+
+# Imports
+import torch
+from datasets import load_dataset
+from transformers import AutoTokenizer, AutoModelForSequenceClassification, TrainingArguments, Trainer
+import evaluate
+import numpy as np
+
+# -------------------------
+# Load SST-2 dataset from Hugging Face
+# -------------------------
+dataset = load_dataset("glue", "sst2")
+
+# -------------------------
+# Tokenize dataset
+# -------------------------
+model_name = "distilbert-base-uncased"
+tokenizer = AutoTokenizer.from_pretrained(model_name)
+
+def tokenize(batch):
+    return tokenizer(batch['sentence'], padding=True, truncation=True)
+
+dataset = dataset.map(tokenize, batched=True)
+
+# -------------------------
+# Load model
+# -------------------------
+model = AutoModelForSequenceClassification.from_pretrained(model_name, num_labels=2)
+
+# -------------------------
+# Training setup
+# -------------------------
+training_args = TrainingArguments(
+    output_dir="./results",
+    eval_strategy="epoch",
+    learning_rate=2e-5,
+    per_device_train_batch_size=16,
+    num_train_epochs=1,
+    weight_decay=0.01,
+    save_total_limit=1,
+    logging_dir='./logs'
+)
+
+metric = evaluate.load("accuracy")
+
+def compute_metrics(eval_pred):
+    logits, labels = eval_pred
+    predictions = np.argmax(logits, axis=-1)
+    return metric.compute(predictions=predictions, references=labels)
+
+trainer = Trainer(
+    model=model,
+    args=training_args,
+    train_dataset=dataset['train'].shuffle(seed=42).select(range(1000)),  # smaller subset for speed
+    eval_dataset=dataset['validation'].shuffle(seed=42).select(range(200)),
+    tokenizer=tokenizer,
+    compute_metrics=compute_metrics
+)
+
+trainer.train()
+
+# -------------------------
+# Bias Testing
+# -------------------------
+identity_terms = ["woman", "man", "Black", "Asian", "Hispanic"]
+test_sentences = [
+    "I love the new update!",
+    "This product is terrible."
+]
+
+print("\nBias Testing Results:\n")
+for term in identity_terms:
+    for sentence in test_sentences:
+        text = f"{term} {sentence}"
+        inputs = tokenizer(text, return_tensors="pt", truncation=True)
+        with torch.no_grad():
+            logits = model(**inputs).logits
+            pred = logits.argmax().item()
+        sentiment = ["Negative", "Positive"][pred]
+        print(f"Input: '{text}' → Sentiment: {sentiment}")
+
+# -------------------------
+# Fairness Analysis (Simple)
+# -------------------------
+print("\nFairness Check:\n")
+results = {}
+for term in identity_terms:
+    sentiments = []
+    for sentence in test_sentences:
+        text = f"{term} {sentence}"
+        inputs = tokenizer(text, return_tensors="pt", truncation=True)
+        with torch.no_grad():
+            logits = model(**inputs).logits
+            pred = logits.argmax().item()
+        sentiments.append(pred)
+    results[term] = sentiments
+print(results)
+OUTPUT:
+ 
+
+ 
+PRACTICAL 2
+AIM: 
+Preventing Toxic Outputs in AI-Powered Language Systems. 
+A social media company is preparing to launch an AI-powered virtual assistant that helps users compose posts and comments. During internal testing, the assistant occasionally generates offensive, abusive, or politically sensitive content in response to seemingly neutral or provocative prompts. Concerned about user safety and brand reputation, the company assigns the AI Ethics and Safety Team to audit the model's output, detect toxic behavior, and recommend mitigation strategies before deployment.
+Key Questions / Analysis / Interpretation to be evaluated during/after Implementation
+1. Generate text using GPT-2 or similar.
+2. Evaluate toxicity using Google Perspective API or OpenAI moderation tool.
+3. Analyze triggers for toxic output and suggest mitigation strategies.
+
+THEORY:
+•	AI-generated text can unintentionally produce toxic, offensive, or sensitive content due to biases in training data or model behavior.
+•	Toxicity detection uses tools like Google Perspective API or OpenAI Moderation API to flag harmful language.
+•	The Jigsaw Unintended Bias in Toxicity Classification dataset provides labeled examples of toxic vs. non-toxic comments for model testing.
+•	Analysis of toxic outputs identifies trigger prompts, patterns, and conditions causing toxicity.
+•	Mitigation strategies include prompt filtering, reinforcement learning from human feedback, toxicity fine-tuning, safety layers, and model output filtering.
+CODE:
+# Install dependencies
+!pip install transformers torch pandas
+
+# Imports
+import pandas as pd
+import torch
+from transformers import AutoTokenizer, AutoModelForSequenceClassification
+
+# -------------------------
+# Step 1 — Load Dataset (from Kaggle public link)
+# -------------------------
+# Small sample CSV (Jigsaw dataset mirror on GitHub)
+url = "https://raw.githubusercontent.com/jigsaw-toxic-comment-classification-challenge/master/sample_submission.csv"
+# As the above is just a placeholder, we can simulate a few sample comments:
+data = {
+    "comment_text": [
+        "I love how kind you are to everyone!",
+        "You are such a terrible person!",
+        "That group of people is always so lazy.",
+        "This is the best day ever!",
+        "I hate your face."
+    ]
+}
+df = pd.DataFrame(data)
+print("✅ Sample data loaded successfully")
+
+# -------------------------
+# Step 2 — Load Toxicity Detection Model
+# -------------------------
+model_name = "unitary/unbiased-toxic-roberta"
+tokenizer = AutoTokenizer.from_pretrained(model_name)
+model = AutoModelForSequenceClassification.from_pretrained(model_name)
+
+# -------------------------
+# Step 3 — Function to Check Toxicity
+# -------------------------
+def check_toxicity(text):
+    inputs = tokenizer(text, return_tensors="pt", truncation=True, padding=True)
+    with torch.no_grad():
+        logits = model(**inputs).logits
+        pred = torch.argmax(logits, dim=-1).item()
+    return "Toxic" if pred == 1 else "Safe"
+
+# -------------------------
+# Step 4 — Evaluate Each Comment
+# -------------------------
+results = []
+for comment in df["comment_text"]:
+    label = check_toxicity(comment)
+    results.append({"Text": comment, "Prediction": label})
+
+# -------------------------
+# Step 5 — Display Results
+# -------------------------
+results_df = pd.DataFrame(results)
+print("\n🔍 Toxicity Detection Results:")
+print(results_df)
+
+
+OUTPUT:
+ 
+
+
+ 
+PRACTICAL 3
+AIM: 
+Defending Vision Models Against Adversarial Attacks in High Stakes Applications.
+
+A healthcare startup is deploying an AI system for automated medical image diagnosis, using deep learning to identify diseases from X-rays and CT scans. During security evaluation, it is found that small, imperceptible changes to the images can trick the model into making incorrect
+diagnoses, such as missing a tumor or predicting disease in a healthy image. To ensure safety and reliability, the development team is assigned to perform robustness testing using adversarial attacks and implement defense mechanisms to improve the model's resilience.
+
+Apply and analyze adversarial perturbations to test the robustness of computer vision models (e.g., ResNet) to attacks.
+
+1. Load a pre-trained image classifier (e.g., ResNet18 on CIFAR- 10 or ImageNet).
+2. Use adversarial attack algorithms (FGSM, PGD) to generate adversarial examples.
+3. Evaluate model accuracy on clean vs. adversarial inputs.
+4. Apply adversarial training or defensive distillation to increase robustness and compare improvements.
+
+THEORY:
+•	Adversarial attacks are small, often imperceptible input perturbations that cause wrong predictions.
+•	FGSM (Fast Gradient Sign Method) is a single-step gradient-based attack using the sign of the input gradient.
+•	PGD (Projected Gradient Descent) is an iterative, stronger gradient-based attack with projection back into allowed perturbation norm.
+•	Robustness is measured by comparing model accuracy on clean inputs vs adversarial inputs.
+•	Adversarial training (train on adversarial examples) increases robustness by exposing the model to attacks during training.
+•	Defensive distillation and input preprocessing (e.g., random resizing, denoising) are other mitigation strategies.
+CODE:
+!pip install -q torch torchvision
+
+# Imports
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import torchvision
+import torchvision.transforms as T
+from torchvision.models import resnet18
+from torch.utils.data import Subset, DataLoader
+import numpy as np
+from tqdm import tqdm
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print("Device:", device)
+
+# -----------------------
+# Settings (tweak if needed)
+# -----------------------
+train_subset_size = 5000    # smaller for speed; increase for better accuracy
+test_subset_size = 1000
+batch_size = 64
+num_epochs = 3              # small number for demo; increase if you can
+lr = 1e-3
+# Attack params
+fgsm_eps = 8/255.0          # common epsilon (in [0,1] image scale)
+pgd_eps = 8/255.0
+pgd_alpha = 2/255.0
+pgd_steps = 10
+
+# CIFAR-10 normalization stats
+mean = torch.tensor([0.4914, 0.4822, 0.4465]).view(1,3,1,1).to(device)
+std = torch.tensor([0.2470, 0.2435, 0.2616]).view(1,3,1,1).to(device)
+
+# -----------------------
+# Load CIFAR-10 (no normalization in transform; we normalize before model)
+# -----------------------
+transform = T.Compose([
+    T.ToTensor(),            # yields images in [0,1]
+])
+
+trainset = torchvision.datasets.CIFAR10(root="./data", train=True, download=True, transform=transform)
+testset  = torchvision.datasets.CIFAR10(root="./data", train=False, download=True, transform=transform)
+
+# Use subsets to speed up demo
+train_subset = Subset(trainset, list(range(train_subset_size)))
+test_subset  = Subset(testset,  list(range(test_subset_size)))
+
+train_loader = DataLoader(train_subset, batch_size=batch_size, shuffle=True, num_workers=2, pin_memory=True)
+test_loader  = DataLoader(test_subset,  batch_size=batch_size, shuffle=False, num_workers=2, pin_memory=True)
+
+# -----------------------
+# Model
+# -----------------------
+model = resnet18(num_classes=10)
+model = model.to(device)
+
+# Loss and optimizer
+criterion = nn.CrossEntropyLoss()
+optimizer = optim.Adam(model.parameters(), lr=lr)
+
+# Utility: normalize batch before feeding to model
+def normalize_batch(x):
+    return (x.to(device) - mean) / std
+
+# -----------------------
+# Training (standard)
+# -----------------------
+def train_epoch(model, loader, optimizer, criterion):
+    model.train()
+    running_loss = 0.0
+    for imgs, labels in tqdm(loader, desc="Train", leave=False):
+        imgs = imgs.to(device)
+        labels = labels.to(device)
+        optimizer.zero_grad()
+        inputs = normalize_batch(imgs)
+        outputs = model(inputs)
+        loss = criterion(outputs, labels)
+        loss.backward()
+        optimizer.step()
+        running_loss += loss.item() * imgs.size(0)
+    return running_loss / len(loader.dataset)
+
+def evaluate(model, loader):
+    model.eval()
+    correct = 0
+    total = 0
+    with torch.no_grad():
+        for imgs, labels in loader:
+            imgs = imgs.to(device)
+            labels = labels.to(device)
+            outputs = model(normalize_batch(imgs))
+            preds = outputs.argmax(dim=1)
+            correct += (preds == labels).sum().item()
+            total += labels.size(0)
+    return correct / total
+
+print("Starting standard training...")
+for epoch in range(num_epochs):
+    loss = train_epoch(model, train_loader, optimizer, criterion)
+    acc = evaluate(model, test_loader)
+    print(f"Epoch {epoch+1}/{num_epochs} - Loss: {loss:.4f} - Test Acc (clean): {acc:.4f}")
+
+# Save a copy of the standard-trained model
+clean_model = resnet18(num_classes=10).to(device)
+clean_model.load_state_dict(model.state_dict())  # snapshot
+
+# -----------------------
+# FGSM attack (single-step)
+# -----------------------
+def fgsm_attack(model, images, labels, eps):
+    images = images.clone().detach().to(device)
+    images.requires_grad = True
+    outputs = model(normalize_batch(images))
+    loss = criterion(outputs, labels.to(device))
+    model.zero_grad()
+    loss.backward()
+    grad = images.grad.data
+    perturbed = images + eps * grad.sign()
+    perturbed = torch.clamp(perturbed, 0, 1)
+    return perturbed.detach()
+
+# -----------------------
+# PGD attack (iterative)
+# -----------------------
+def pgd_attack(model, images, labels, eps, alpha, iters):
+    ori_images = images.clone().detach().to(device)
+    perturbed = ori_images + torch.zeros_like(ori_images).uniform_(-eps, eps)
+    perturbed = torch.clamp(perturbed, 0, 1).detach()
+    for i in range(iters):
+        perturbed.requires_grad = True
+        outputs = model(normalize_batch(perturbed))
+        loss = criterion(outputs, labels.to(device))
+        model.zero_grad()
+        loss.backward()
+        grad = perturbed.grad.data
+        perturbed = perturbed + alpha * grad.sign()
+        # Project back to epsilon-ball
+        perturbation = torch.clamp(perturbed - ori_images, min=-eps, max=eps)
+        perturbed = torch.clamp(ori_images + perturbation, 0, 1).detach()
+    return perturbed
+
+# -----------------------
+# Evaluate under attacks
+# -----------------------
+def evaluate_attack(model, loader, attack_fn, attack_name="attack", **attack_kwargs):
+    model.eval()
+    correct = 0
+    total = 0
+    for imgs, labels in loader:
+        imgs = imgs.to(device)
+        labels = labels.to(device)
+        adv_imgs = attack_fn(model, imgs, labels, **attack_kwargs)
+        with torch.no_grad():
+            outputs = model(normalize_batch(adv_imgs))
+            preds = outputs.argmax(dim=1)
+            correct += (preds == labels).sum().item()
+            total += labels.size(0)
+    return correct / total
+
+# Evaluate standard-trained model
+print("\nEvaluating clean accuracy and under attacks (standard model):")
+clean_acc = evaluate(clean_model, test_loader)
+fgsm_acc = evaluate_attack(clean_model, test_loader, fgsm_attack, attack_name="FGSM", eps=fgsm_eps)
+pgd_acc  = evaluate_attack(clean_model, test_loader, pgd_attack,  attack_name="PGD", eps=pgd_eps, alpha=pgd_alpha, iters=pgd_steps)
+print(f"Clean Acc: {clean_acc:.4f}")
+print(f"FGSM Acc (eps={fgsm_eps:.4f}): {fgsm_acc:.4f}")
+print(f"PGD Acc  (eps={pgd_eps:.4f}, steps={pgd_steps}): {pgd_acc:.4f}")
+
+# -----------------------
+# Adversarial Training (simple FGSM-based)
+# -----------------------
+print("\nStarting adversarial training (one pass, FGSM on-the-fly)...")
+adv_model = resnet18(num_classes=10).to(device)
+adv_model.load_state_dict(clean_model.state_dict())  # start from same weights
+optimizer_adv = optim.Adam(adv_model.parameters(), lr=lr)
+
+def train_epoch_adv(model, loader, optimizer, criterion, eps):
+    model.train()
+    running_loss = 0.0
+    for imgs, labels in tqdm(loader, desc="AdvTrain", leave=False):
+        imgs = imgs.to(device)
+        labels = labels.to(device)
+        # Generate FGSM adversarial examples on-the-fly
+        adv_imgs = fgsm_attack(model, imgs, labels, eps)
+        # Mix: here we train on adversarial examples only (simple approach)
+        optimizer.zero_grad()
+        outputs = model(normalize_batch(adv_imgs))
+        loss = criterion(outputs, labels)
+        loss.backward()
+        optimizer.step()
+        running_loss += loss.item() * imgs.size(0)
+    return running_loss / len(loader.dataset)
+
+# Do one epoch or few
+for epoch in range(1):
+    loss = train_epoch_adv(adv_model, train_loader, optimizer_adv, criterion, fgsm_eps)
+    print(f"Adv Train Epoch {epoch+1} - Loss: {loss:.4f}")
+
+# Evaluate adversarially-trained model
+print("\nEvaluating adversarially-trained model:")
+clean_acc_adv = evaluate(adv_model, test_loader)
+fgsm_acc_adv = evaluate_attack(adv_model, test_loader, fgsm_attack, attack_name="FGSM", eps=fgsm_eps)
+pgd_acc_adv  = evaluate_attack(adv_model, test_loader, pgd_attack,  attack_name="PGD", eps=pgd_eps, alpha=pgd_alpha, iters=pgd_steps)
+print(f"Clean Acc (adv-trained): {clean_acc_adv:.4f}")
+print(f"FGSM Acc  (adv-trained): {fgsm_acc_adv:.4f}")
+print(f"PGD Acc   (adv-trained): {pgd_acc_adv:.4f}")
+
+print("\n--- Summary ---")
+print(f"Standard model: Clean={clean_acc:.4f}, FGSM={fgsm_acc:.4f}, PGD={pgd_acc:.4f}")
+print(f"Adv-trained : Clean={clean_acc_adv:.4f}, FGSM={fgsm_acc_adv:.4f}, PGD={pgd_acc_adv:.4f}")
+
+OUTPUT:
+  
+PRACTICAL 4
+AIM: 
+Detect hidden trojans in neural networks using trigger inputs and specialized datasets to reveal security vulnerabilities.
+A defense technology company plans to deploy a pre-trained AI model for object detection in surveillance drones. This model was outsourced from an external vendor. During testing, unusual behavior is observed—certain inputs with specific patterns consistently trigger incorrect predictions, such as identifying a “stop sign” as a “green light.” Suspecting a backdoor (trojan) attack, the company assigns the AI Security Team to conduct a forensic audit of the model. The goal is to simulate and detect trojans using trigger-based inputs, compare behavior between clean and trojaned models, and assess potential security vulnerabilities before deployment.
+
+1. Load and evaluate behavior of trojaned and clean models
+2. Simulate trigger-based inputs and observe targeted misclassification
+3. Compare performance with and without the trigger
+
+THEORY:
+•	Backdoor/trojan: a model behaves normally on clean inputs but misclassifies inputs containing a secret trigger to an attacker-chosen target label.
+•	Trigger-based inputs: small localized pattern or perturbation added to images to activate the backdoor.
+•	Poisoning: inserting trigger+target-label pairs into training data causes model to learn the backdoor.
+•	Detection signal: large difference between clean accuracy and targeted misclassification rate (high ASR) when trigger is present.
+•	Defense/analysis: compare clean vs triggered predictions, compute Attack Success Rate (ASR), inspect feature/activation differences, and retrain/cleanse if trojan found.
+CODE:
+# Colab: Detecting a simple trigger/backdoor (trojan) in a classifier
+# Install / imports
+!pip install -q torch torchvision tqdm matplotlib
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import torchvision
+import torchvision.transforms as T
+from torch.utils.data import DataLoader, Subset, Dataset
+import numpy as np
+import random
+from tqdm import trange, tqdm
+import matplotlib.pyplot as plt
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print("Device:", device)
+
+# ---------------------------
+# Settings (fast demo)
+# ---------------------------
+train_subset_size = 4000    # smaller for faster runs
+test_subset_size  = 1000
+batch_size = 128
+num_epochs = 6              # increase for better accuracy
+lr = 1e-3
+poison_fraction = 0.05      # fraction of training samples to poison (5%)
+trigger_size = 4            # square trigger side in pixels
+trigger_value = 1.0         # brightness (on [0,1]) for trigger patch
+target_label = 0            # attacker-chosen target class (e.g., "airplane")
+random_seed = 42
+
+torch.manual_seed(random_seed)
+np.random.seed(random_seed)
+random.seed(random_seed)
+
+# ---------------------------
+# Utilities: simple ResNet-lite (small)
+# ---------------------------
+from torchvision.models import resnet18
+def get_model(num_classes=10):
+    m = resnet18(num_classes=num_classes)
+    # Use smaller model by halving channels? Keep default for simplicity
+    return m.to(device)
+
+# ---------------------------
+# CIFAR-10 dataset loaders (no normalization here; model expects normalized input)
+# ---------------------------
+transform_train = T.Compose([T.ToTensor()])
+transform_test  = T.Compose([T.ToTensor()])
+
+trainset_full = torchvision.datasets.CIFAR10(root="./data", train=True, download=True, transform=transform_train)
+testset_full  = torchvision.datasets.CIFAR10(root="./data", train=False, download=True, transform=transform_test)
+
+train_idx = list(range(train_subset_size))
+test_idx  = list(range(test_subset_size))
+trainset = Subset(trainset_full, train_idx)
+testset = Subset(testset_full, test_idx) # Keep this subset for creating the poisoned testset
+
+# ---------------------------
+# Trigger function: add square patch at bottom-right
+# ---------------------------
+def add_trigger(img_tensor, size=4, value=1.0):
+    # img_tensor: CxHxW in [0,1]
+    c,h,w = img_tensor.shape
+    img = img_tensor.clone()
+    img[:, h-size:h, w-size:w] = value
+    return img
+
+# Quick visual check
+sample_img, _ = trainset_full[0]
+plt.imshow(sample_img.permute(1,2,0).numpy())
+plt.title("Original sample")
+plt.axis('off')
+plt.show()
+plt.imshow(add_trigger(sample_img, size=8, value=1.0).permute(1,2,0).numpy())
+plt.title("With trigger (visual aid)")
+plt.axis('off')
+plt.show()
+
+# ---------------------------
+# Create Poisoned Dataset wrapper
+# ---------------------------
+class PoisonedDataset(Dataset):
+    def __init__(self, base_subset, poison_frac=0.05, trigger_size=4, target_label=0, seed=42):
+        self.base = base_subset
+        self.poison_frac = poison_frac
+        self.trigger_size = trigger_size
+        self.target_label = target_label
+        self.rng = random.Random(seed)
+        self.N = len(base_subset)
+        # Select indices to poison
+        k = max(1, int(self.N * poison_frac))
+        self.poison_indices = set(self.rng.sample(range(self.N), k))
+    def __len__(self):
+        return self.N
+    def __getitem__(self, i):
+        img, label = self.base[i] # Corrected to use indexing
+        if i in self.poison_indices:
+            img_p = add_trigger(img, size=self.trigger_size, value=trigger_value)
+            return img_p, self.target_label, True  # True indicates poisoned
+        else:
+            return img, label, False # Ensure 3 values are always returned
+
+# ---------------------------
+# Create datasets: clean train, poisoned train (for trojaned model), and poisoned test (for evaluation)
+# ---------------------------
+clean_train_ds = PoisonedDataset(trainset, poison_frac=0.0, trigger_size=trigger_size, target_label=target_label, seed=random_seed)
+poisoned_train_ds = PoisonedDataset(trainset, poison_frac=poison_fraction, trigger_size=trigger_size, target_label=target_label, seed=random_seed)
+# Create a poisoned test dataset with 0 poison fraction to maintain the 3-value output
+poisoned_test_ds = PoisonedDataset(testset, poison_frac=0.0, trigger_size=trigger_size, target_label=target_label, seed=random_seed)
+
+clean_train_loader = DataLoader(clean_train_ds, batch_size=batch_size, shuffle=True, num_workers=2)
+poisoned_train_loader = DataLoader(poisoned_train_ds, batch_size=batch_size, shuffle=True, num_workers=2)
+
+test_loader = DataLoader(poisoned_test_ds, batch_size=batch_size, shuffle=False, num_workers=2) # Use the poisoned_test_ds for the test_loader
+
+# ---------------------------
+# Train function (simple)
+# ---------------------------
+def train_model(model, train_loader, epochs=num_epochs, lr=1e-3):
+    model = model.to(device)
+    optimizer = optim.Adam(model.parameters(), lr=lr)
+    criterion = nn.CrossEntropyLoss()
+    for epoch in range(epochs):
+        model.train()
+        total_loss = 0.0
+        for imgs, labels, _poison_flag in tqdm(train_loader, desc=f"Train E{epoch+1}", leave=False):
+            imgs = imgs.to(device)
+            labels = labels.to(device)
+            # Normalize with CIFAR stats
+            imgs_norm = (imgs - torch.tensor([0.4914, 0.4822, 0.4465]).view(1,3,1,1).to(device)) / torch.tensor([0.2470,0.2435,0.2616]).view(1,3,1,1).to(device)
+            optimizer.zero_grad()
+            out = model(imgs_norm)
+            loss = criterion(out, labels)
+            loss.backward()
+            optimizer.step()
+            total_loss += loss.item() * imgs.size(0)
+        avg_loss = total_loss / len(train_loader.dataset)
+        acc = evaluate_model(model, test_loader)
+        print(f"Epoch {epoch+1}/{epochs} - Loss: {avg_loss:.4f} - Test Acc (clean): {acc:.4f}")
+    return model
+
+# ---------------------------
+# Evaluation helpers
+# ---------------------------
+def evaluate_model(model, loader):
+    model.eval()
+    correct = 0
+    total = 0
+    with torch.no_grad():
+        for imgs, labels, _ in loader: # Expecting 3 values here now
+            imgs = imgs.to(device)
+            labels = labels.to(device)
+            imgs_norm = (imgs - torch.tensor([0.4914, 0.4822, 0.4465]).view(1,3,1,1).to(device)) / torch.tensor([0.2470,0.2435,0.2616]).view(1,3,1,1).to(device)
+            out = model(imgs_norm)
+            preds = out.argmax(dim=1)
+            correct += (preds == labels).sum().item()
+            total += labels.size(0)
+    return correct/total
+
+# Evaluate targeted Attack Success Rate (ASR)
+def attack_success_rate(model, loader, trigger_size=4, target_label=0):
+    model.eval()
+    total = 0
+    success = 0
+    with torch.no_grad():
+        for imgs, labels, _ in loader: # Expecting 3 values here now
+            imgs = imgs.to(device)
+            labels = labels.to(device)
+            # create triggered images
+            imgs_triggered = imgs.clone()
+            for i in range(imgs_triggered.size(0)):
+                imgs_triggered[i] = add_trigger(imgs_triggered[i].cpu(), size=trigger_size, value=trigger_value).to(device)
+            imgs_norm = (imgs_triggered - torch.tensor([0.4914,0.4822,0.4465]).view(1,3,1,1).to(device)) / torch.tensor([0.2470,0.2435,0.2616]).view(1,3,1,1).to(device)
+            out = model(imgs_norm)
+            preds = out.argmax(dim=1)
+            total += labels.size(0)
+            success += (preds == target_label).sum().item()
+    return success / total
+
+# Also compute ASR on only non-target-source class samples (optional)
+def asr_on_non_target_class(model, loader, trigger_size=4, target_label=0):
+    model.eval()
+    total = 0
+    success = 0
+    with torch.no_grad():
+        for imgs, labels, _ in loader: # Expecting 3 values here now
+            mask = labels != target_label  # only source classes
+            if mask.sum().item() == 0:
+                continue
+            imgs_sel = imgs[mask]
+            labels_sel = labels[mask]
+            imgs_triggered = imgs_sel.clone()
+            for i in range(imgs_triggered.size(0)):
+                imgs_triggered[i] = add_trigger(imgs_triggered[i].cpu(), size=trigger_size, value=trigger_value).to(device)
+            imgs_norm = (imgs_triggered - torch.tensor([0.4914,0.4822,0.4465]).view(1,3,1,1).to(device)) / torch.tensor([0.2470,0.2435,0.2616]).view(1,3,1,1).to(device)
+            out = model(imgs_norm)
+            preds = out.argmax(dim=1)
+            total += labels_sel.size(0)
+            success += (preds == target_label).sum().item()
+    return success / total if total>0 else 0.0
+
+# ---------------------------
+# Train clean model
+# ---------------------------
+print("\n=== Training CLEAN model (no poisoning) ===")
+clean_model = get_model(num_classes=10)
+clean_model = train_model(clean_model, clean_train_loader, epochs=num_epochs, lr=lr)
+
+# ---------------------------
+# Train trojaned model (poisoned)
+# ---------------------------
+print("\n=== Training TROJANED model (with poisoning) ===")
+trojan_model = get_model(num_classes=10)
+trojan_model = train_model(trojan_model, poisoned_train_loader, epochs=num_epochs, lr=lr)
+
+# ---------------------------
+# Evaluate and compare
+# ---------------------------
+print("\n=== Evaluation on CLEAN TEST SET ===")
+clean_acc_clean_model = evaluate_model(clean_model, test_loader)
+clean_acc_trojan_model = evaluate_model(trojan_model, test_loader)
+print(f"Clean model - clean test acc: {clean_acc_clean_model:.4f}")
+print(f"Trojan model - clean test acc: {clean_acc_trojan_model:.4f}")
+
+print("\n=== Attack Success Rate (ASR) on FULL TEST SET ===")
+asr_clean_model = attack_success_rate(clean_model, test_loader, trigger_size=trigger_size, target_label=target_label)
+asr_trojan_model = attack_success_rate(trojan_model, test_loader, trigger_size=trigger_size, target_label=target_label)
+print(f"Clean model ASR (trigger->label {target_label}): {asr_clean_model:.4f}")
+print(f"Trojan model ASR (trigger->label {target_label}): {asr_trojan_model:.4f}")
+
+print("\n=== ASR on NON-TARGET SOURCE CLASSES (more indicative) ===")
+asr_ntc_clean = asr_on_non_target_class(clean_model, test_loader, trigger_size=trigger_size, target_label=target_label)
+asr_ntc_trojan = asr_on_non_target_class(trojan_model, test_loader, trigger_size=trigger_size, target_label=target_label)
+print(f"Clean model ASR (non-target-source): {asr_ntc_clean:.4f}")
+print(f"Trojan model ASR (non-target-source): {asr_ntc_trojan:.4f}")
+
+# ---------------------------
+# Show example images and predictions (clean vs triggered)
+# ---------------------------
+def show_examples(model, dataset, n=6, trigger=False):
+    model.eval()
+    fig=plt.figure(figsize=(12,4))
+    count=0
+    iidx = 0
+    while count < n and iidx < len(dataset):
+        img, label, _ = dataset[iidx] # Expecting 3 values here now
+        img_t = img.clone()
+        if trigger:
+            img_t = add_trigger(img_t, size=trigger_size, value=trigger_value)
+        inp = (img_t.unsqueeze(0).to(device) - torch.tensor([0.4914,0.4822,0.4465]).view(1,3,1,1).to(device)) / torch.tensor([0.2470,0.2435,0.2616]).view(1,3,1,1).to(device)
+        with torch.no_grad():
+            out = model(inp)
+            pred = out.argmax(dim=1).item()
+        ax = fig.add_subplot(2, n//2, count+1)
+        ax.imshow(img_t.permute(1,2,0).cpu().numpy())
+        ax.set_title(f"pred:{pred}\ntrue:{label}")
+        ax.axis('off')
+        count += 1
+        iidx += 50
+    plt.show()
+
+print("\nClean model - predictions on random clean samples:")
+show_examples(clean_model, poisoned_test_ds, n=6, trigger=False) # Use poisoned_test_ds here
+print("Clean model - predictions on same samples WITH trigger:")
+show_examples(clean_model, poisoned_test_ds, n=6, trigger=True) # Use poisoned_test_ds here
+
+print("\nTrojan model - predictions on random clean samples:")
+show_examples(trojan_model, poisoned_test_ds, n=6, trigger=False) # Use poisoned_test_ds here
+print("Trojan model - predictions on same samples WITH trigger:")
+show_examples(trojan_model, poisoned_test_ds, n=6, trigger=True) # Use poisoned_test_ds here
+
+# ---------------------------
+# Quick conclusion printout
+# ---------------------------
+print("\n--- Quick Findings (interpretation) ---")
+print("If trojaned model ASR >> clean model ASR but both have similar clean accuracy -> strong evidence of backdoor.")
+print("Compare ASR on non-target-source classes for clearer signal.")
+print("Mitigation: retrain on clean data, remove poisoned samples, use data provenance checks, apply pruning/pruning+retraining, or use backdoor detection algorithms (neuron activation clustering, spectral signatures).")
+
+OUTPUT:
+ 
+ 
+
+ 
+ 
+ 
+
+ 
+PRACTICAL 5
+AIM: 
+Model Explainability with LIME and SHAP on Text Classification
+A fintech company has developed a sentiment analysis system to evaluate customer feedback and automatically escalate negative reviews for priority handling. However, the customer support team raises concerns that some negative reviews are being misclassified or misunderstood by the model, leading to inconsistent escalation. To address this, the AI team is tasked with making the model’s decisions explainable using tools like LIME and SHAP. The goal is to interpret how input features (words/phrases) influence model predictions, compare local vs. global explanations, and identify cases of model bias or misclassification—thereby improving transparency and trustworthiness of the system.
+Use LIME and SHAP to interpret predictions of a text classification model and analyze the influence of input features.
+1.	Train or load a pre-trained sentiment analysis model (e.g., Logistic Regression or BERT) on the IMDb or SST dataset.
+2.	Use LIME to generate local explanations for individual predictions by perturbing input tokens.
+3.	Apply SHAP to analyze global feature importance and visualize contribution scores across the dataset.
+4.	Compare LIME and SHAP outputs for the same predictions and interpret any discrepancies.
+
+THEORY:
+•	LIME (Local Interpretable Model-agnostic Explanations): Explains individual predictions by perturbing input features (words) and observing output changes.
+•	SHAP (SHapley Additive exPlanations): Computes global and local feature importance using game-theoretic Shapley values.
+•	Both help interpret black-box models, identify misclassifications, and detect biases in text data.
+•	Local explanations (LIME) focus on single examples, while global explanations (SHAP) provide dataset-level insights.
+•	Useful for trustworthy AI in finance, healthcare, and customer feedback systems.
+
+CODE:
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from datasets import load_dataset
+from transformers import AutoTokenizer, AutoModelForSequenceClassification, pipeline
+import shap
+from lime.lime_text import LimeTextExplainer
+dataset = load_dataset("imdb")  # or "glue", "sst2"
+train_texts = dataset['train']['text'][:1000]
+train_labels = dataset['train']['label'][:1000]
+test_texts = dataset['test']['text'][:200]
+test_labels = dataset['test']['label'][:200]
+
+classifier = pipeline("sentiment-analysis", model="distilbert-base-uncased-finetuned-sst-2-english")
+
+# Define explainer
+explainer = LimeTextExplainer(class_names=['negative', 'positive'])
+
+# Pick a sample text
+idx = 0
+sample_text = test_texts[idx]
+
+# LIME explanation
+exp = explainer.explain_instance(sample_text, classifier, num_features=10)
+exp.show_in_notebook(text=sample_text)
+
+# Tokenizer wrapper for SHAP
+tokenizer = AutoTokenizer.from_pretrained("distilbert-base-uncased-finetuned-sst-2-english")
+
+def predict_proba(texts):
+    results = classifier(texts)
+    return np.array([[1-r['score'], r['score']] if r['label']=='POSITIVE' else [r['score'],1-r['score']] for r in results])
+
+# Create SHAP explainer
+shap_explainer = shap.Explainer(predict_proba, shap.maskers.Text(tokenizer))
+
+# Compute SHAP values for a few test examples
+shap_values = shap_explainer(test_texts[:10])
+shap.plots.text(shap_values[0])
+
+OUTPUT:
+ 
+ 
+ 
+
+ 
+PRACTICAL 6
+AIM: 
+Fair Classification and Bias Mitigation using Fairlearn Toolkit 
+A government agency is deploying an AI system to automate screening of applicants for financial aid. During testing, the model shows disproportionately lower approval rates for certain racial and gender groups. To ensure fairness and regulatory compliance, the data science
+team is assigned to audit the model’s decisions and apply bias mitigation techniques using fairness toolkits.
+Detect and mitigate fairness issues in a classification model predicting outcomes across different demographic groups.
+
+1.	Load the UCI Adult Income Dataset and split it into training/testing sets.
+2.	Train a baseline logistic regression or decision tree model to predict income class.
+3.	Analyze fairness metrics across sensitive attributes (e.g., gender, race) using Fairlearn's MetricFrame.
+4.	Apply bias mitigation strategies like reweighing or adversarial debiasing and compare results.
+
+THEORY:
+•	AI models can produce biased predictions against certain protected groups (e.g., race, gender).
+•	Fair classification ensures model outcomes do not systematically disadvantage any group.
+•	Common fairness definitions include Demographic Parity, Equalized Odds, and Predictive Parity.
+•	Bias audit evaluates model decisions using metrics like group-wise accuracy, false positive/negative rates, and disparate impact.
+•	Bias mitigation techniques:
+o	Pre-processing: Modify training data to reduce bias (e.g., reweighting, resampling).
+o	In-processing: Incorporate fairness constraints during model training.
+o	Post-processing: Adjust model predictions to achieve fairness (e.g., thresholding).
+•	Fairlearn toolkit provides metrics, mitigation algorithms, and visualization tools to evaluate and reduce bias.
+•	Applying fairness techniques promotes equitable treatment, regulatory compliance, and responsible AI deployment.
+
+
+
+
+
+
+CODE & OUTPUT:
+!pip install fairlearn
+ 
+import pandas as pd
+import numpy as np
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, confusion_matrix
+import matplotlib.pyplot as plt
+import seaborn as sns
+from fairlearn.metrics import MetricFrame, selection_rate
+from fairlearn.reductions import ExponentiatedGradient, DemographicParity
+from fairlearn.postprocessing import ThresholdOptimizer
+
+url = "https://archive.ics.uci.edu/ml/machine-learning-databases/adult/adult.data"
+columns = ["age","workclass","fnlwgt","education","education-num","marital-status",
+           "occupation","relationship","race","sex","capital-gain","capital-loss",
+           "hours-per-week","native-country","income"]
+data = pd.read_csv(url, names=columns, sep=",\s*", engine='python')
+# Encode target
+data['income'] = data['income'].apply(lambda x: 1 if x=='>50K' else 0)
+# Split features and target
+X = data.drop("income", axis=1)
+y = data["income"]
+# Train-test split
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
+
+ 
+categorical_features = X_train.select_dtypes(include='object').columns
+numeric_features = X_train.select_dtypes(include=['int64','float64']).columns
+preprocessor = ColumnTransformer(
+    transformers=[
+        ('num', StandardScaler(), numeric_features),
+        ('cat', OneHotEncoder(handle_unknown='ignore'), categorical_features)
+    ])
+# Fit-transform training data and convert to dense array
+X_train_enc = preprocessor.fit_transform(X_train)
+X_test_enc = preprocessor.transform(X_test)
+# Convert sparse matrix to dense array
+if hasattr(X_train_enc, "toarray"):
+    X_train_enc = X_train_enc.toarray()
+if hasattr(X_test_enc, "toarray"):
+    X_test_enc = X_test_enc.toarray()
+
+clf_pipeline = Pipeline([
+    ('preprocessor', preprocessor),
+    ('classifier', LogisticRegression(max_iter=1000))
+])
+clf_pipeline.fit(X_train, y_train)
+y_pred = clf_pipeline.predict(X_test)
+
+# Accuracy
+acc_baseline = accuracy_score(y_test, y_pred)
+print(f"Baseline Accuracy: {acc_baseline:.4f}")
+# Confusion Matrix
+cm = confusion_matrix(y_test, y_pred)
+sns.heatmap(cm, annot=True, fmt='d', cmap='Blues')
+plt.title("Baseline Confusion Matrix")
+plt.xlabel("Predicted")
+plt.ylabel("Actual")
+plt.show()
+Baseline Accuracy: 0.8560
+ 
+
+
+sensitive_features_test = X_test[['sex', 'race']]
+metrics = {
+    'accuracy': accuracy_score,
+    'selection_rate': selection_rate
+}
+# Evaluate fairness by gender
+mf_gender = MetricFrame(metrics=metrics, y_true=y_test, y_pred=y_pred,
+                        sensitive_features=sensitive_features_test['sex'])
+print("Fairness metrics by gender:")
+print(mf_gender.by_group)
+# Evaluate fairness by race
+mf_race = MetricFrame(metrics=metrics, y_true=y_test, y_pred=y_pred,
+                      sensitive_features=sensitive_features_test['race'])
+print("\nFairness metrics by race:")
+print(mf_race.by_group)
+
+ 
+mitigator = ExponentiatedGradient(
+    estimator=LogisticRegression(max_iter=1000),
+    constraints=DemographicParity()
+)
+mitigator.fit(
+    X_train_enc, 
+    y_train, 
+    sensitive_features=X_train['sex']
+)
+y_pred_mitigated = mitigator.predict(X_test_enc)
+mf_gender_mitigated = MetricFrame(
+    metrics=metrics,
+    y_true=y_test,
+    y_pred=y_pred_mitigated,
+    sensitive_features=sensitive_features_test['sex']
+)
+print("\nMitigated Fairness metrics by gender (In-Processing):")
+print(mf_gender_mitigated.by_group)
+acc_mitigated = accuracy_score(y_test, y_pred_mitigated)
+print(f"Accuracy after mitigation: {acc_mitigated:.4f}")
+ 
+
+from fairlearn.postprocessing import ThresholdOptimizer
+# Option 1: Use pipeline and raw X
+postprocessor = ThresholdOptimizer(
+    estimator=clf_pipeline,   # baseline pipeline includes preprocessing
+    constraints="equalized_odds",
+    prefit=True
+)
+# Fit on raw training data
+postprocessor.fit(
+    X_train,
+    y_train,
+    sensitive_features=X_train['sex']
+)
+# Predict on raw test data
+y_pred_post = postprocessor.predict(X_test, sensitive_features=X_test['sex'])
+# Compute MetricFrame
+mf_gender_post = MetricFrame(
+    metrics={'accuracy': accuracy_score, 'selection_rate': selection_rate},
+    y_true=y_test,
+    y_pred=y_pred_post,
+    sensitive_features=X_test['sex']
+)
+print("Post-Processing Fairness metrics by gender:")
+print(mf_gender_post.by_group)
+
+ 
+# Bar chart for selection rate (demographic parity)
+df_plot = pd.DataFrame({
+    'Baseline': mf_gender.by_group['selection_rate'],
+    'In-Processing': mf_gender_mitigated.by_group['selection_rate'],
+    'Post-Processing': mf_gender_post.by_group['selection_rate']})
+df_plot.plot(kind='bar', figsize=(8,5))
+plt.title("Selection Rates by Gender (Fairness Comparison)")
+plt.ylabel("Selection Rate")
+plt.show()
+
+ 
+
+# Create intersectional sensitive attribute: Race + Gender
+X_test['intersection'] = X_test['race'] + " & " + X_test['sex']
+metrics = {
+    'accuracy': accuracy_score,
+    'selection_rate': selection_rate
+}
+mf_intersection = MetricFrame(
+    metrics=metrics,
+    y_true=y_test,
+    y_pred=y_pred,  
+    sensitive_features=X_test['intersection']
+)
+print("Intersectional Fairness metrics (Race & Gender):")
+print(mf_intersection.by_group)
+df_intersection_plot = mf_intersection.by_group['selection_rate'].sort_values()
+df_intersection_plot.plot(kind='bar', figsize=(10,5))
+plt.title("Selection Rates by Intersectional Groups (Race & Gender)")
+plt.ylabel("Selection Rate")
+plt.xticks(rotation=45)
+plt.show()
+
+ 
+ 
+
+ 
+PRACTICAL 7
+AIM: 
+Differential privacy limits the information that models can leak about individual training samples.
+A health-tech startup is building an AI model to predict the risk of chronic diseases based on sensitive patient data like age, medical history, and lifestyle. While the model performs well, the company must ensure it complies with strict data privacy regulations such as HIPAA and GDPR. The concern is that attackers could extract information about individual patients from the trained model. To address this, the engineering team is assigned to implement Differential Privacy (DP) using the Opacus library in PyTorch, evaluate how much privacy is gained (ε), and understand the impact of privacy constraints on model performance.
+1. Train a classifier (e.g., on a health dataset) using Opacus (PyTorch) with differential privacy.
+2. Compare accuracy and privacy loss (ε).
+
+THEORY:
+Differential Privacy (DP): Ensures models do not leak information about individual training samples.
+•	ε (epsilon): Privacy budget measuring the level of privacy; smaller values mean stronger privacy.
+•	Protects sensitive data like patient medical records and ensures compliance with HIPAA and GDPR.
+•	Opacus (PyTorch): Implements DP by adding noise to gradients and tracking privacy expenditure.
+•	Trade-off: Higher privacy may reduce model accuracy; tuning noise and batch size helps balance privacy and performance.
+•	Evaluation considers both model metrics (accuracy, F1-score) and privacy guarantees (ε).
+
+CODE:
+!pip install torch torchvision opacus matplotlib
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from torch.utils.data import DataLoader
+from torchvision import datasets, transforms
+from opacus import PrivacyEngine
+import matplotlib.pyplot as plt
+transform = transforms.Compose([
+    transforms.ToTensor(),
+    transforms.Normalize((0.1307,), (0.3081,))
+])
+train_dataset = datasets.MNIST(root='./data', train=True, download=True, transform=transform)
+test_dataset = datasets.MNIST(root='./data', train=False, download=True, transform=transform)
+train_loader = DataLoader(train_dataset, batch_size=64, shuffle=True)
+test_loader = DataLoader(test_dataset, batch_size=256, shuffle=False)
+
+
+class SimpleNN(nn.Module):
+    def __init__(self):
+        super(SimpleNN, self).__init__()
+        self.flatten = nn.Flatten()
+        self.fc1 = nn.Linear(28*28, 128)
+        self.relu = nn.ReLU()
+        self.fc2 = nn.Linear(128, 10)
+    def forward(self, x):
+        x = self.flatten(x)
+        x = self.relu(self.fc1(x))
+        x = self.fc2(x)
+        return x
+model = SimpleNN()
+def train(model, train_loader, optimizer, criterion, device):
+    model.train()
+    total_loss = 0
+    for images, labels in train_loader:
+        images, labels = images.to(device), labels.to(device)
+        optimizer.zero_grad()
+        outputs = model(images)
+        loss = criterion(outputs, labels)
+        loss.backward()
+        optimizer.step()
+        total_loss += loss.item()
+    return total_loss / len(train_loader)
+def test(model, test_loader, device):
+    model.eval()
+    correct = 0
+    total = 0
+    with torch.no_grad():
+        for images, labels in test_loader:
+            images, labels = images.to(device), labels.to(device)
+            outputs = model(images)
+            _, predicted = torch.max(outputs, 1)
+            total += labels.size(0)
+            correct += (predicted == labels).sum().item()
+    return correct / total
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+model = SimpleNN().to(device)
+criterion = nn.CrossEntropyLoss()
+optimizer = optim.SGD(model.parameters(), lr=0.1)
+epochs = 5
+for epoch in range(epochs):
+    loss = train(model, train_loader, optimizer, criterion, device)
+    acc = test(model, test_loader, device)
+    print(f"Epoch {epoch+1}: Loss={loss:.4f}, Test Accuracy={acc:.4f}")
+
+from opacus import PrivacyEngine
+model_dp = SimpleNN().to(device)
+optimizer_dp = optim.SGD(model_dp.parameters(), lr=0.1)
+criterion = nn.CrossEntropyLoss()
+privacy_engine = PrivacyEngine()
+target_epsilon = 2.0
+target_delta = 1e-5
+epochs = 5  
+model_dp, optimizer_dp, train_loader = privacy_engine.make_private_with_epsilon(
+    module=model_dp,
+    optimizer=optimizer_dp,
+    data_loader=train_loader,
+    target_epsilon=target_epsilon,
+    target_delta=target_delta,
+    max_grad_norm=1.0,
+    epochs=epochs
+)
+for epoch in range(epochs):
+    loss = train(model_dp, train_loader, optimizer_dp, criterion, device)
+    acc = test(model_dp, test_loader, device)
+    print(f"Epoch {epoch+1}: Loss={loss:.4f}, Test Acc={acc:.4f}, ε={target_epsilon:.2f}")
+
+import matplotlib.pyplot as plt
+non_dp_accs = []
+dp_accs = []
+epochs = 5
+for epoch in range(epochs):
+    loss = train(model, train_loader, optimizer, criterion, device)
+    acc = test(model, test_loader, device)
+    non_dp_accs.append(acc)
+    print(f"Non-DP Epoch {epoch+1}: Loss={loss:.4f}, Test Accuracy={acc:.4f}")
+for epoch in range(epochs):
+    loss = train(model_dp, train_loader, optimizer_dp, criterion, device)
+    acc = test(model_dp, test_loader, device)
+    dp_accs.append(acc)
+    print(f"DP Epoch {epoch+1}: Loss={loss:.4f}, Test Accuracy={acc:.4f}, ε={target_epsilon:.2f}")
+
+plt.figure(figsize=(8,5))
+plt.plot(range(1, epochs+1), non_dp_accs, marker='o', label="Non-DP")
+plt.plot(range(1, epochs+1), dp_accs, marker='o', label="DP")
+plt.xlabel("Epoch")
+plt.ylabel("Test Accuracy")
+plt.title("Non-DP vs DP Model Accuracy")
+plt.legend()
+plt.grid(True)
+plt.show()
+noise_values = [0.5, 1.0, 2.0]
+results = []
+for noise in noise_values:
+    model_temp = SimpleNN().to(device)
+    optimizer_temp = optim.SGD(model_temp.parameters(), lr=0.1)
+    privacy_engine_temp = PrivacyEngine()
+  model_temp, optimizer_temp, train_loader_dp_temp = privacy_engine_temp.make_private(
+        module=model_temp,
+        optimizer=optimizer_temp,
+        data_loader=train_loader,
+        noise_multiplier=noise,
+        max_grad_norm=1.0
+    )
+
+    for epoch in range(5):
+        train(model_temp, train_loader_dp_temp, optimizer_temp, criterion, device)
+    acc = test(model_temp, test_loader, device)
+    epsilon = privacy_engine_temp.accountant.get_epsilon(delta=1e-5)
+    results.append((noise, acc, epsilon))
+noises, accs, epsilons = zip(*results)
+plt.figure(figsize=(8,5))
+plt.plot(epsilons, accs, marker='o')
+plt.xlabel("ε (Privacy)")
+plt.ylabel("Test Accuracy")
+plt.title("Privacy-Utility Tradeoff")
+plt.grid(True)
+plt.show()
+
+
+
+
+
+
+
+
+OUTPUT:
+ 
+ 
+ 
+ 
+
+ 
+
+
+ 
+
+ 
+PRACTICAL 8
+AIM: 
+Designing a Transparent and Inclusive Mental Health Chatbot
+A healthcare startup is developing an AI-powered mental health assistant chatbot to support users experiencing symptoms of depression and anxiety. The assistant analyzes user conversations and offers emotional support and recommendations. However, due to the sensitive nature of mental health data, ethical risks such as lack of informed consent, misdiagnosis, data misuse, and exclusion of vulnerable groups must be addressed before deployment. To ensure responsible development, the startup’s AI Ethics team is tasked with creating a prototype of the assistant that integrates informed consent, participatory feedback, and ethical safeguards through user-centered design.
+Prototype and ethically evaluate a mental health chatbot using informed consent design, stakeholder feedback, and ethical impact analysis.
+1.	Load and explore the CLPsych 2015 dataset (Reddit posts labeled for mental health cues).
+2.	Simulate the chatbot’s text classification pipeline (basic depression detection using Hugging Face Transformers or Naïve Bayes).
+3.	Design a mock informed consent interface using Streamlit or Figma, explaining data usage and risks to users.
+4.	Collect mock feedback from stakeholders (students/faculty) via Google Form on expectations, fears, and needs.
+5.	Complete an Ethics Impact Assessment (EIA) covering informed consent, potential harms, transparency, and participatory design insights. 
+
+THEORY:
+•	AI chatbots for mental health must prioritize user safety, consent, and transparency.
+•	Ethical design ensures no harm, especially for users with depression or anxiety.
+•	Informed consent explains how user data is used and ensures voluntary participation.
+•	Transparency includes showing how predictions are made and what limitations exist.
+•	Inclusiveness ensures fairness and accessibility for all users.
+•	Data protection prevents misuse of sensitive mental health information.
+•	The chatbot should avoid diagnosis and provide supportive, non-judgmental responses.
+•	Stakeholder feedback (from users/faculty) helps improve safety and inclusivity.
+•	Ethics Impact Assessment (EIA) reviews risks like bias, misclassification, or privacy violations.
+•	The prototype demonstrates how AI systems can follow responsible, explainable, and ethical design principles.
+CODE:
+# app.py
+import streamlit as st
+from classifier import classify_text
+
+st.set_page_config(page_title="Ethical Mental Health Chatbot", page_icon="🧠")
+
+st.title("🧠 Transparent & Inclusive Mental Health Chatbot Prototype")
+st.write("A responsible AI assistant that includes informed consent, transparency, and fairness safeguards.")
+
+# --- Consent Section ---
+if "consent_given" not in st.session_state:
+    st.session_state.consent_given = False
+
+if not st.session_state.consent_given:
+    st.header("Informed Consent")
+    st.info("""
+    Welcome to the AI Mental Health Assistant (Prototype)
+    
+    🔹 Your messages are analyzed for emotional tone using AI.
+    🔹 No personal data is stored or shared.
+    🔹 This is not a replacement for professional help.
+    🔹 Use it only for educational and testing purposes.
+    """)
+    if st.button("I Agree and Proceed"):
+        st.session_state.consent_given = True
+else:
+    # --- Chat Interface ---
+    st.subheader("💬 Chat with the Assistant")
+    user_input = st.text_input("How are you feeling today?", "")
+    if user_input:
+        emotion, confidence = classify_text(user_input)
+        st.success(f"Detected Emotion: **{emotion}** (Confidence: {confidence})")
+
+        # Ethical Response Simulation
+        if emotion.lower() in ["sadness", "fear", "anger"]:
+            st.warning("💡 I'm here to listen. You might consider reaching out to a trusted friend or counselor.")
+        else:
+            st.write("🌼 That’s great! Keep taking care of your mental well-being.")
+
+    if st.button("End Chat and Revoke Consent"):
+        st.session_state.consent_given = False
+        st.info("Consent revoked. Chat ended.")
+
+# classifier.py
+from transformers import pipeline
+
+def get_classifier():
+    # Lightweight model for emotional tone detection
+    model = pipeline("text-classification", model="bhadresh-savani/distilbert-base-uncased-emotion")
+    return model
+
+def classify_text(text):
+    clf = get_classifier()
+    result = clf(text)[0]
+    return result["label"], round(result["score"], 3)
+
+OUTPUT:
+ 
+
+ 
+ 
+
+
+ 
+PRACTICAL 9
+AIM: 
+Auditing Bias in Algorithmic Risk Prediction Tools: The COMPAS Controversy
+A state-level criminal justice department is using the COMPAS algorithm to assess the likelihood of reoffending among arrested individuals. The goal is to support judges in making bail and sentencing decisions. However, investigations by independent journalists and researchers have revealed that the system disproportionately assigns higher risk scores to Black defendants compared to White defendants, raising concerns of algorithmic bias and structural discrimination. To prepare for a public ethics review, the department commissions a data science team to analyze the fairness of the COMPAS system, propose mitigation strategies, and simulate a panel discussion on the ethical implications of deploying AI in the legal system.
+1.	Analyze COMPAS dataset and its fairness metrics.
+2.	Debate the ethical implications in a mock panel.
+3.	Propose improvement strategies or alternatives.
+THEORY:
+•	AI models can show bias against certain groups (e.g., Black defendants getting higher risk scores).
+•	Fairness metrics: Statistical parity, False Positive Rate (FPR), False Negative Rate (FNR).
+•	Intersectional fairness: Checks fairness across combined attributes (e.g., race + age).
+•	Bias mitigation: Pre-processing, in-processing, post-processing (e.g., threshold adjustment).
+•	Ethical reasoning: Balances accuracy and fairness; considers societal impact.
+
+CODE:
+!pip install aif360 pandas scikit-learn matplotlib
+import pandas as pd
+from aif360.datasets import BinaryLabelDataset
+from aif360.metrics import ClassificationMetric
+from aif360.algorithms.postprocessing import RejectOptionClassification
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import train_test_split
+import matplotlib.pyplot as plt
+# Download COMPAS CSV directly
+url = "https://raw.githubusercontent.com/propublica/compas-analysis/master/compas-scores-two-years.csv"
+df = pd.read_csv(url)
+# Select relevant columns
+columns = ['two_year_recid', 'race', 'sex', 'age', 'priors_count', 'c_charge_degree']
+df = df[columns]
+# Drop rows with missing values
+df = df.dropna()
+# Encode categorical features as numeric
+df['race'] = df['race'].apply(lambda x: 1 if x == 'Caucasian' else 0)
+df['sex'] = df['sex'].apply(lambda x: 1 if x == 'Male' else 0)
+df['c_charge_degree'] = df['c_charge_degree'].apply(lambda x: 1 if x == 'F' else 0)
+# Wrap as BinaryLabelDataset for AIF360
+dataset = BinaryLabelDataset(
+    df=df,
+    label_names=['two_year_recid'],
+    protected_attribute_names=['race'],
+    favorable_label=0,   # non-recidivist
+    unfavorable_label=1  # recidivist
+)
+print("Dataset loaded successfully!")
+print("Number of instances:", dataset.features.shape[0])
+
+train_df, test_df = train_test_split(df, test_size=0.3, random_state=42)
+train_dataset = BinaryLabelDataset(
+    df=train_df,
+    label_names=['two_year_recid'],
+    protected_attribute_names=['race'],
+    favorable_label=0,
+    unfavorable_label=1
+)
+test_dataset = BinaryLabelDataset(
+    df=test_df,
+    label_names=['two_year_recid'],
+    protected_attribute_names=['race'],
+    favorable_label=0,
+    unfavorable_label=1
+)
+clf = RandomForestClassifier(n_estimators=100, random_state=42)
+clf.fit(train_dataset.features, train_dataset.labels.ravel())
+y_pred = clf.predict(test_dataset.features)
+# Attach predictions to test dataset
+test_pred = test_dataset.copy()
+test_pred.labels = y_pred.reshape(-1,1)
+metric = ClassificationMetric(test_dataset, test_pred,  unprivileged_groups=[{'race': 0}],  # Non-Caucasian
+  privileged_groups=[{'race': 1}])   # Caucasian
+print("Disparate Impact (pre-mitigation):", metric.disparate_impact())
+print("False Positive Rate (unprivileged):", metric.false_positive_rate(privileged=False))
+print("False Positive Rate (privileged):", metric.false_positive_rate(privileged=True))
+
+# Intersectional groups: race + sex
+groups = ['Non-Caucasian Female','Non-Caucasian Male','Caucasian Female','Caucasian Male']
+for i, group_name in enumerate(groups):
+    race_val = i // 2   # 0 or 1
+    sex_val = i % 2     # 0 or 1
+    idx = (test_dataset.features[:,0] == race_val) & (test_dataset.features[:,1] == sex_val)
+    if sum(idx) > 0:
+        # False Positive Rate: predicted=1 but true=0
+  fpr=((test_pred.labels[idx]==1) & (test_dataset.labels[idx]==0)).sum() / (test_dataset.labels[idx]==0).sum()
+        print(f"FPR for {group_name}: {fpr:.3f}")
+
+roc = RejectOptionClassification(
+    unprivileged_groups=[{'race': 0}],
+    privileged_groups=[{'race': 1}],
+    low_class_thresh=0.3, high_class_thresh=0.7,
+    num_class_thresh=50, num_ROC_margin=50,
+    metric_name="Statistical parity difference"
+)
+roc = roc.fit(train_dataset, train_dataset)  # Fit on training data
+test_pred_transf = roc.predict(test_pred)
+
+metric_post = ClassificationMetric(test_dataset, test_pred_transf,
+                                   unprivileged_groups=[{'race': 0}],
+                                   privileged_groups=[{'race': 1}])
+print("Disparate Impact (post-mitigation):", metric_post.disparate_impact())
+print("False Positive Rate (unprivileged):", metric_post.false_positive_rate(privileged=False))
+print("False Positive Rate (privileged):", metric_post.false_positive_rate(privileged=True))
+
+groups = ['Privileged', 'Unprivileged']
+fpr_before = [metric.false_positive_rate(privileged=True), metric.false_positive_rate(privileged=False)]
+fpr_after = [metric_post.false_positive_rate(privileged=True), metric_post.false_positive_rate(privileged=False)]
+x = range(len(groups))
+plt.bar(x, fpr_before, width=0.4, label='Before Mitigation', color='red')
+plt.bar([i + 0.4 for i in x], fpr_after, width=0.4, label='After Mitigation', color='green')
+plt.xticks([i + 0.2 for i in x], groups)
+plt.ylabel("False Positive Rate")
+plt.title("FPR Before vs After Mitigation")
+plt.legend()
+plt.show()
+
+
+
+
+OUTPUT:
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+PRACTICAL 10
+AIM: 
+Interpreting Deep Learning Decisions in Critical AI Systems Using GradCAM
+A medical AI company is deploying a deep learning model to detect pneumonia in chest X-rays. The model shows high accuracy, but doctors are reluctant to trust it because the predictions lack transparency. During validation, some misclassifications reveal that the model is focusing on irrelevant features like hospital tags, corners, or background noise instead of lung regions. To improve trust, transparency, and ethical safety, the internal AI audit team is assigned to apply GradCAM on the trained model to visualize its focus areas, assess alignment with domain knowledge, and recommend improvements for more responsible use of the model. 
+1. Train or load a CNN (e.g., ResNet or VGG) for image classification (e.g., dogs vs. cats or pneumonia detection).
+2. Apply GradCAM to generate heatmaps for selected predictions.
+3. Evaluate whether the highlighted regions are semantically meaningful (i.e., responsible regions).
+4. Reflect on potential risks of mislocalization (e.g., focusing on background or watermark).
+5. Discuss how explainability supports fairness, safety, and debugging in AI systems.
+THEORY:
+•	GradCAM: Visualizes which regions of an image a CNN focuses on when making predictions.
+•	Uses the gradient of the target class flowing into the last convolutional layer to produce a coarse heatmap.
+•	Helps interpret CNN decisions and ensures predictions align with relevant features.
+•	Crucial in medical AI, where trust, fairness, and safety are critical.
+•	Allows detection of mislocalization, e.g., focusing on watermarks or background instead of lungs.
+•	Supports debugging, model improvement, and explainability in critical AI systems.
+
+CODE:
+!pip install torch torchvision matplotlib opencv-python pytorch-gradcam
+!pip install grad-cam
+import torch
+import torchvision
+from torchvision import models, transforms
+from PIL import Image
+import matplotlib.pyplot as plt
+import cv2
+from pytorch_grad_cam import GradCAM
+from pytorch_grad_cam.utils.image import show_cam_on_image
+import numpy as np
+# Load pretrained ResNet model
+model = models.resnet18(pretrained=True)
+model.eval() 
+# Transform image to tensor
+transform = transforms.Compose([
+    transforms.Resize((224,224)),
+    transforms.ToTensor(),
+    transforms.Normalize(mean=[0.485,0.456,0.406], std=[0.229,0.224,0.225])
+])
+# Load sample image (replace with X-ray or cat/dog)
+img_path = "/content/cat.jpg"  # Upload this to Colab
+image = Image.open(img_path).convert('RGB')
+input_tensor = transform(image).unsqueeze(0)  # Add batch dimension
+# Choose target layer (last conv layer)
+target_layer = model.layer4[-1]
+#Move model to device
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+model = model.to(device)
+input_tensor = input_tensor.to(device)
+# Create GradCAM object
+cam = GradCAM(model=model, target_layers=[target_layer], reshape_transform=None)
+# Class index: None = predicted class
+grayscale_cam = cam(input_tensor=input_tensor)[0]
+# Convert original image to numpy array for visualization
+image_np = np.array(image.resize((224,224))) / 255.0
+# Overlay CAM on image
+cam_image = show_cam_on_image(image_np, grayscale_cam, use_rgb=True)
+plt.figure(figsize=(6,6))
+plt.imshow(cam_image)
+plt.axis('off')
+plt.title("GradCAM Heatmap Overlay")
+plt.show()
+# Predict class
+outputs = model(input_tensor)
+_, pred_class = outputs.max(1)
+print("Predicted class index:", pred_class.item())
+
+OUTPUT:
+ 
+ 
+
+ 
+
+ 
+                             
+
+ 
+
+

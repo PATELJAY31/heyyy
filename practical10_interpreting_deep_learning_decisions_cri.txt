@@ -1,0 +1,79 @@
+PRACTICAL 10
+
+AIM: 
+Interpreting Deep Learning Decisions in Critical AI Systems Using GradCAM
+A medical AI company is deploying a deep learning model to detect pneumonia in chest X-rays. The model shows high accuracy, but doctors are reluctant to trust it because the predictions lack transparency. During validation, some misclassifications reveal that the model is focusing on irrelevant features like hospital tags, corners, or background noise instead of lung regions. To improve trust, transparency, and ethical safety, the internal AI audit team is assigned to apply GradCAM on the trained model to visualize its focus areas, assess alignment with domain knowledge, and recommend improvements for more responsible use of the model. 
+1. Train or load a CNN (e.g., ResNet or VGG) for image classification (e.g., dogs vs. cats or pneumonia detection).
+2. Apply GradCAM to generate heatmaps for selected predictions.
+3. Evaluate whether the highlighted regions are semantically meaningful (i.e., responsible regions).
+4. Reflect on potential risks of mislocalization (e.g., focusing on background or watermark).
+5. Discuss how explainability supports fairness, safety, and debugging in AI systems.
+THEORY:
+•	GradCAM: Visualizes which regions of an image a CNN focuses on when making predictions.
+•	Uses the gradient of the target class flowing into the last convolutional layer to produce a coarse heatmap.
+•	Helps interpret CNN decisions and ensures predictions align with relevant features.
+•	Crucial in medical AI, where trust, fairness, and safety are critical.
+•	Allows detection of mislocalization, e.g., focusing on watermarks or background instead of lungs.
+•	Supports debugging, model improvement, and explainability in critical AI systems.
+
+CODE:
+!pip install torch torchvision matplotlib opencv-python pytorch-gradcam
+!pip install grad-cam
+import torch
+import torchvision
+from torchvision import models, transforms
+from PIL import Image
+import matplotlib.pyplot as plt
+import cv2
+from pytorch_grad_cam import GradCAM
+from pytorch_grad_cam.utils.image import show_cam_on_image
+import numpy as np
+# Load pretrained ResNet model
+model = models.resnet18(pretrained=True)
+model.eval() 
+# Transform image to tensor
+transform = transforms.Compose([
+    transforms.Resize((224,224)),
+    transforms.ToTensor(),
+    transforms.Normalize(mean=[0.485,0.456,0.406], std=[0.229,0.224,0.225])
+])
+# Load sample image (replace with X-ray or cat/dog)
+img_path = "/content/cat.jpg"  # Upload this to Colab
+image = Image.open(img_path).convert('RGB')
+input_tensor = transform(image).unsqueeze(0)  # Add batch dimension
+# Choose target layer (last conv layer)
+target_layer = model.layer4[-1]
+#Move model to device
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+model = model.to(device)
+input_tensor = input_tensor.to(device)
+# Create GradCAM object
+cam = GradCAM(model=model, target_layers=[target_layer], reshape_transform=None)
+# Class index: None = predicted class
+grayscale_cam = cam(input_tensor=input_tensor)[0]
+# Convert original image to numpy array for visualization
+image_np = np.array(image.resize((224,224))) / 255.0
+# Overlay CAM on image
+cam_image = show_cam_on_image(image_np, grayscale_cam, use_rgb=True)
+plt.figure(figsize=(6,6))
+plt.imshow(cam_image)
+plt.axis('off')
+plt.title("GradCAM Heatmap Overlay")
+plt.show()
+# Predict class
+outputs = model(input_tensor)
+_, pred_class = outputs.max(1)
+print("Predicted class index:", pred_class.item())
+
+OUTPUT:
+ 
+ 
+
+ 
+
+ 
+                             
+
+ 
+
+

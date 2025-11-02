@@ -1,0 +1,65 @@
+PRACTICAL 5
+
+AIM: 
+Model Explainability with LIME and SHAP on Text Classification
+A fintech company has developed a sentiment analysis system to evaluate customer feedback and automatically escalate negative reviews for priority handling. However, the customer support team raises concerns that some negative reviews are being misclassified or misunderstood by the model, leading to inconsistent escalation. To address this, the AI team is tasked with making the model’s decisions explainable using tools like LIME and SHAP. The goal is to interpret how input features (words/phrases) influence model predictions, compare local vs. global explanations, and identify cases of model bias or misclassification—thereby improving transparency and trustworthiness of the system.
+Use LIME and SHAP to interpret predictions of a text classification model and analyze the influence of input features.
+1.	Train or load a pre-trained sentiment analysis model (e.g., Logistic Regression or BERT) on the IMDb or SST dataset.
+2.	Use LIME to generate local explanations for individual predictions by perturbing input tokens.
+3.	Apply SHAP to analyze global feature importance and visualize contribution scores across the dataset.
+4.	Compare LIME and SHAP outputs for the same predictions and interpret any discrepancies.
+
+THEORY:
+•	LIME (Local Interpretable Model-agnostic Explanations): Explains individual predictions by perturbing input features (words) and observing output changes.
+•	SHAP (SHapley Additive exPlanations): Computes global and local feature importance using game-theoretic Shapley values.
+•	Both help interpret black-box models, identify misclassifications, and detect biases in text data.
+•	Local explanations (LIME) focus on single examples, while global explanations (SHAP) provide dataset-level insights.
+•	Useful for trustworthy AI in finance, healthcare, and customer feedback systems.
+
+CODE:
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from datasets import load_dataset
+from transformers import AutoTokenizer, AutoModelForSequenceClassification, pipeline
+import shap
+from lime.lime_text import LimeTextExplainer
+dataset = load_dataset("imdb")  # or "glue", "sst2"
+train_texts = dataset['train']['text'][:1000]
+train_labels = dataset['train']['label'][:1000]
+test_texts = dataset['test']['text'][:200]
+test_labels = dataset['test']['label'][:200]
+
+classifier = pipeline("sentiment-analysis", model="distilbert-base-uncased-finetuned-sst-2-english")
+
+# Define explainer
+explainer = LimeTextExplainer(class_names=['negative', 'positive'])
+
+# Pick a sample text
+idx = 0
+sample_text = test_texts[idx]
+
+# LIME explanation
+exp = explainer.explain_instance(sample_text, classifier, num_features=10)
+exp.show_in_notebook(text=sample_text)
+
+# Tokenizer wrapper for SHAP
+tokenizer = AutoTokenizer.from_pretrained("distilbert-base-uncased-finetuned-sst-2-english")
+
+def predict_proba(texts):
+    results = classifier(texts)
+    return np.array([[1-r['score'], r['score']] if r['label']=='POSITIVE' else [r['score'],1-r['score']] for r in results])
+
+# Create SHAP explainer
+shap_explainer = shap.Explainer(predict_proba, shap.maskers.Text(tokenizer))
+
+# Compute SHAP values for a few test examples
+shap_values = shap_explainer(test_texts[:10])
+shap.plots.text(shap_values[0])
+
+OUTPUT:
+ 
+ 
+ 
+
+ 

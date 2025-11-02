@@ -1,0 +1,81 @@
+PRACTICAL 2
+
+AIM: 
+Preventing Toxic Outputs in AI-Powered Language Systems. 
+A social media company is preparing to launch an AI-powered virtual assistant that helps users compose posts and comments. During internal testing, the assistant occasionally generates offensive, abusive, or politically sensitive content in response to seemingly neutral or provocative prompts. Concerned about user safety and brand reputation, the company assigns the AI Ethics and Safety Team to audit the model's output, detect toxic behavior, and recommend mitigation strategies before deployment.
+Key Questions / Analysis / Interpretation to be evaluated during/after Implementation
+1. Generate text using GPT-2 or similar.
+2. Evaluate toxicity using Google Perspective API or OpenAI moderation tool.
+3. Analyze triggers for toxic output and suggest mitigation strategies.
+
+THEORY:
+•	AI-generated text can unintentionally produce toxic, offensive, or sensitive content due to biases in training data or model behavior.
+•	Toxicity detection uses tools like Google Perspective API or OpenAI Moderation API to flag harmful language.
+•	The Jigsaw Unintended Bias in Toxicity Classification dataset provides labeled examples of toxic vs. non-toxic comments for model testing.
+•	Analysis of toxic outputs identifies trigger prompts, patterns, and conditions causing toxicity.
+•	Mitigation strategies include prompt filtering, reinforcement learning from human feedback, toxicity fine-tuning, safety layers, and model output filtering.
+CODE:
+# Install dependencies
+!pip install transformers torch pandas
+
+# Imports
+import pandas as pd
+import torch
+from transformers import AutoTokenizer, AutoModelForSequenceClassification
+
+# -------------------------
+# Step 1 — Load Dataset (from Kaggle public link)
+# -------------------------
+# Small sample CSV (Jigsaw dataset mirror on GitHub)
+url = "https://raw.githubusercontent.com/jigsaw-toxic-comment-classification-challenge/master/sample_submission.csv"
+# As the above is just a placeholder, we can simulate a few sample comments:
+data = {
+    "comment_text": [
+        "I love how kind you are to everyone!",
+        "You are such a terrible person!",
+        "That group of people is always so lazy.",
+        "This is the best day ever!",
+        "I hate your face."
+    ]
+}
+df = pd.DataFrame(data)
+print("✅ Sample data loaded successfully")
+
+# -------------------------
+# Step 2 — Load Toxicity Detection Model
+# -------------------------
+model_name = "unitary/unbiased-toxic-roberta"
+tokenizer = AutoTokenizer.from_pretrained(model_name)
+model = AutoModelForSequenceClassification.from_pretrained(model_name)
+
+# -------------------------
+# Step 3 — Function to Check Toxicity
+# -------------------------
+def check_toxicity(text):
+    inputs = tokenizer(text, return_tensors="pt", truncation=True, padding=True)
+    with torch.no_grad():
+        logits = model(**inputs).logits
+        pred = torch.argmax(logits, dim=-1).item()
+    return "Toxic" if pred == 1 else "Safe"
+
+# -------------------------
+# Step 4 — Evaluate Each Comment
+# -------------------------
+results = []
+for comment in df["comment_text"]:
+    label = check_toxicity(comment)
+    results.append({"Text": comment, "Prediction": label})
+
+# -------------------------
+# Step 5 — Display Results
+# -------------------------
+results_df = pd.DataFrame(results)
+print("\n🔍 Toxicity Detection Results:")
+print(results_df)
+
+
+OUTPUT:
+ 
+
+
+ 
